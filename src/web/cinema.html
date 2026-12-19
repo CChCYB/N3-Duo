@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<title>映页 · 系统投视频</title>
+<script defer src="cinema.js"></script>
+</head>
+<body class="movie">
+<header>
+ <div class="brand"><img alt="" src="icon.png" width="38">映页 <span>N3 DUO</span></div>
+ <div class="tools"><span id="status"><i></i><b>正在识别</b></span><a class="text" href="./">返回直连</a><button id="guide" class="text">使用帮助</button></div>
+</header>
+<main>
+ <section class="box setup">
+  <h1>交给坚果播放</h1>
+  <p class="intro">退出投影端「映页」，打开「坚果投屏」。这里使用系统播放器，无需配对码。</p>
+  <div class="row"><label>播放设备</label><button class="text" id="find">重新识别</button></div>
+  <div class="device" id="device">正在查找电脑登记的 N3…</div>
+  <label for="kind">投放内容</label>
+  <select id="kind">
+    <option value="live">Chrome 标签页 · 实时视频</option>
+    <option value="file">电脑上的 MP4 · 原片</option>
+    <option value="sample">运动补偿对照 · 4K 24 帧</option>
+  </select>
+  <div id="liveOptions">
+   <label for="quality">视频规格</label>
+   <select id="quality">
+    <option value="2160-30">4K · 30 帧　通用</option>
+    <option value="2160-24">4K · 24 帧　电影</option>
+    <option value="2160-25">4K · 25 帧</option>
+    <option value="2160-60">4K · 60 帧　高负载</option>
+    <option value="1080-60">1080p · 60 帧　动态</option>
+    <option value="1080-30">1080p · 30 帧　省带宽</option>
+   </select>
+   <label class="switch"><input id="sound" type="checkbox" checked><span></span>共享标签页声音</label>
+  </div>
+  <div id="fileOptions" hidden><button class="text" id="choose">选择本机 MP4</button><span id="fileName"></span></div>
+  <p id="sampleNote" hidden>24 秒无声片段。播放时切换 N3 的运动补偿，比较圆球和刻线横移的连贯度。</p>
+  <button id="start" class="primary" disabled>选择标签页并投屏</button>
+  <button id="stop" class="primary danger" hidden>停止投屏</button>
+  <p class="hint" id="message" role="status" aria-live="polite">网页模式使用 HLS 缓冲，预计有几秒延迟。只在可信的家庭局域网使用。</p>
+ </section>
+ <section class="right">
+  <div class="preview">
+   <div class="empty" id="empty">
+    <svg width="192" height="110" viewBox="0 0 192 110" fill="none" aria-hidden="true">
+     <rect x="20" y="11" rx="9" width="152" height="86" fill="#183545" stroke="#75c4b6" stroke-width="2"/>
+     <rect x="28" y="19" width="136" height="70" rx="4" fill="#102535"/>
+     <g stroke="#3d6272" stroke-width="1.5"><path d="M45 30v48m22-48v48m22-48v48m22-48v48m22-48v48m22-48v48M34 54h125"/></g>
+     <path d="M61 47h23M44 54h40M65 61h19" stroke="#7be8cb" stroke-linecap="round" stroke-width="3"/>
+     <circle cx="104" cy="54" r="17" fill="#7be8cb"/><path d="M98 45v18l15-9z" fill="#122634"/>
+    </svg>
+    <strong id="title">系统投视频</strong><span id="caption">选好内容后，N3 将从电脑读取视频</span>
+   </div>
+   <video id="preview" autoplay muted playsinline hidden></video>
+   <div id="source" hidden></div>
+  </div>
+  <div class="box report">
+   <div class="row"><h2>播放状态</h2><span id="audio">尚未共享</span></div>
+   <dl>
+    <div><dt>电脑输出</dt><dd id="out">—</dd><small id="outInfo">H.264 视频</small></div>
+    <div><dt>投影读取</dt><dd id="read">—</dd><small id="readInfo">等待连接</small></div>
+    <div><dt>播放器</dt><dd id="player">—</dd><small id="playerInfo">DLNA</small></div>
+   </dl>
+   <p id="note">系统播放器可以使用自己的画面设置。是否启用运动补偿需在 N3 上核实，电脑无法读取补偿状态。</p>
+   <details id="more" hidden><summary>查看编码详情</summary><pre id="details"></pre></details>
+  </div>
+ </section>
+</main>
+<dialog id="help">
+ <div class="row"><h2>系统投视频</h2><button id="close" aria-label="关闭">×</button></div>
+ <ol>
+  <li>确认下方的设备名和地址对应这台 N3。开始后会切换投影内容。</li>
+  <li>看电影时可优先选择本地 MP4，画面和声音原样发送。投网页时只选目标 Chrome 标签页，勾选分享音频。</li>
+  <li>想验证运动补偿，先播放内置的 4K 24 帧对照片，在投影画面设置中对比开关效果。随后用同一设置试网页模式。</li>
+  <li>网页模式按秒发送独立的 HLS 视频片段，有缓冲延迟。低延迟操作可以返回直连。视频解码和插帧结果取决于投影仪的播放器。</li>
+ </ol>
+ <p>只允许这台 N3 通过局域网 HTTP 读取临时地址。关闭窗口或点停止后，电脑不再提供画面，投影可能播完剩余缓冲。</p>
+</dialog>
+</body>
+</html>

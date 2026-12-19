@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<title>映页 · N3 网页投屏</title>
+<script defer src="app.js"></script>
+<script defer src="qrcode.js"></script>
+<script defer src="phone.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><img alt="" src="icon.png" width="38">映页 <span>N3 DUO</span></div>
+  <div class="tools"><span id="status"><i></i><b>等待配对</b></span><button id="phoneOpen" class="text">手机安装</button><a class="text" href="test.html" target="_blank" rel="noopener">测试画面</a><button id="guide" class="text">使用帮助</button></div>
+</header>
+<main>
+  <section class="box setup">
+    <h1>连接投影仪</h1>
+    <p class="intro">打开投影上的「映页」，查看地址和配对码。<br><a class="text" id="movieLink" href="cinema.html">使用坚果系统投视频 · 测试运动补偿 ›</a></p>
+    <div class="row"><label for="ip">投影地址</label><button id="find" class="text">重新识别</button></div>
+    <input id="ip" spellcheck="false" autocomplete="off" maxlength="15" inputmode="decimal" placeholder="正在识别已知的 N3…">
+    <label for="code">配对码</label>
+    <input id="code" placeholder="0000  0000" spellcheck="false" autocomplete="off" inputmode="numeric" maxlength="15" aria-description="输入投影显示的 8 位数字">
+    <div class="settings">
+      <div><label for="mode">目标画质</label>
+      <select id="mode">
+        <option value="2160f">4K · 60 帧</option>
+        <option value="2160">4K · 30 帧</option>
+        <option value="1080x">1080p · 240 帧</option>
+        <option value="1080h">1080p · 120 帧</option>
+        <option value="1080f">1080p · 60 帧</option>
+        <option value="1080">1080p · 30 帧</option>
+        <option value="720">720p · 30 帧</option>
+      </select></div>
+      <div><label for="codec">视频编码</label>
+      <select id="codec">
+        <option value="auto">自动 · 优先 H.264</option>
+        <option value="vp8">兼容 · VP8</option>
+        <option value="vp9">高清 · VP9</option>
+      </select></div>
+    </div>
+    <label class="switch"><input type="checkbox" id="sound" checked><span></span>共享标签页声音</label>
+    <button class="primary" id="start"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8V5a1 1 0 011-1h16a1 1 0 011 1v14a1 1 0 01-1 1h-4M3 12a8 8 0 018 8M3 16a4 4 0 014 4M3 20h.1"/></svg>选择标签页并投屏</button>
+    <button class="primary danger" id="stop" hidden>停止投屏</button>
+    <p class="hint" id="message" role="status" aria-live="polite">只共享选中的网页。切换到其他窗口可以继续工作。</p>
+  </section>
+  <section class="right">
+    <div class="preview">
+      <div class="empty" id="empty">
+        <svg width="190" height="110" viewBox="0 0 190 110" fill="none" aria-hidden="true">
+          <g stroke="#6996a4" stroke-width="1.5">
+            <rect x="53" y="9" width="125" height="75" rx="8" fill="#172e40"/>
+            <path d="M100 93h32M116 84v9"/>
+            <rect x="61" y="17" width="109" height="59" rx="3" fill="#122634"/>
+          </g>
+          <rect x="12" y="37" width="89" height="62" rx="7" fill="#183846" stroke="#7cf4d1" stroke-width="2"/>
+          <path stroke="#7cf4d1" d="M13 51h87"/>
+          <g fill="#7cf4d1"><circle cx="21" cy="44" r="1.5"/><circle cx="27" cy="44" r="1.5"/><circle cx="33" cy="44" r="1.5"/><path d="M51 66a1 1 0 011.5-.9l15 9a1 1 0 010 1.8l-15 9A1 1 0 0151 84Z"/></g>
+          <path d="M106 60h18a12 12 0 0012-12V33m-9 8 9-9 9 9" stroke="#7cf4d1" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        <strong>网页预览</strong><span>选好标签页后，画面会出现在这里</span>
+      </div>
+      <video id="preview" autoplay muted playsinline hidden></video>
+      <div id="source" hidden></div>
+    </div>
+    <div class="box report">
+      <div class="row"><h2>实时状态</h2><span id="audio">尚未共享</span></div>
+      <dl>
+        <div><dt>电脑发送</dt><dd id="sender">—</dd><small id="sendDetail">实际分辨率与帧率</small></div>
+        <div><dt>投影解码</dt><dd id="receiver">—</dd><small id="recvDetail">由接收端回传</small></div>
+        <div><dt>网络码率</dt><dd id="bitrate">—</dd><small id="netDetail">传输速率与延迟</small></div>
+      </dl>
+      <p id="display" hidden></p>
+      <p id="note">画质会随设备性能和网络调整，请以实测数据为准。</p>
+      <details id="more" hidden><summary>查看诊断详情</summary><pre id="details"></pre></details>
+    </div>
+  </section>
+</main>
+<dialog id="help">
+  <div class="row"><h2>怎么投一个网页？</h2><button id="close" aria-label="关闭">×</button></div>
+  <ol>
+    <li>在 N3 上安装并打开 <b>N3Receiver.apk</b>。保持电脑和投影仪接在同一个家庭网络。</li>
+    <li>核对投影上的 IP 地址，再输入 8 位配对码。按遥控器“确定”可以刷新。</li>
+    <li>先在当前浏览器中打开想投的网页。点击“选择标签页并投屏”，在“标签页”中选择它，需要声音时勾选“同时分享标签页音频”。</li>
+    <li>可以最小化控制窗，或在电脑上切换其他网页。请保持原标签页和控制窗打开。关闭控制窗或点击“停止共享”会结束投屏。</li>
+  </ol>
+  <p>播放时可以直接切换画质。4K 的目标是 3840 × 2160。1080p 高刷档的目标是 1920 × 1080，可请求 120 或 240 帧。屏幕刷新率与网页实际帧率分别显示，网页内容、浏览器、解码性能及系统显示模式都会影响结果。</p>
+  <p>按遥控器“确定”查看接收数据，按“返回”停止。若动态视频卡顿，先试 4K · 30 帧或 1080p · 60 帧。静止网页帧率较低很正常。</p>
+</dialog>
+<dialog id="phoneDialog">
+ <div class="row"><h2>安装安卓手机端</h2><button id="phoneClose" aria-label="关闭手机安装">×</button></div>
+ <p>把手机连到同一个家庭网络。生成后，电脑会临时分享 <b>N3Phone.apk</b>，仅第一台下载的设备可获取。请在信任的局域网使用。</p>
+ <div id="phoneQR" hidden>
+  <canvas id="phoneCanvas" aria-label="手机安装包下载二维码"></canvas>
+  <div id="phoneTime"></div>
+  <p>用手机相机扫码，或在手机浏览器中打开下面的地址。请等下载完成后再关闭。</p>
+  <code id="phoneURL"></code>
+  <details><summary>安装包 SHA-256</summary><code id="phoneHash"></code></details>
+ </div>
+ <p id="phoneMsg" role="status"></p>
+ <button id="phoneStart" class="primary">生成 5 分钟下载码</button>
+ <button id="phoneStop" class="primary danger" hidden>停止分享安装包</button>
+ <p>安装后投整屏请打开投影上的「映页」。投视频可直接选坚果系统播放器。两种方式都可以关掉电脑。</p>
+</dialog>
+</body>
+</html>

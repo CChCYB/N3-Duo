@@ -1,0 +1,23 @@
+# Local builds and Android signing data
+.n3duo-build/
+build-*/
+testout/
+*.exe
+*.apk
+*.idsig
+*.aab
+*.zip
+*.p12
+*.keystore
+*.jks
+*.dpapi
+*.key
+*.pem
+*.log
+.env
+testurl.txt
+SHA256.txt
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
