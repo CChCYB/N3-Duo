@@ -63,6 +63,9 @@ final class Mirror implements PeerConnection.Observer, DataChannel.Observer {
             opts.disableNetworkMonitor=true;
             factory=PeerConnectionFactory.builder().setOptions(opts)
                 .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(),true,true))
+                // WebRTC can allocate a receive stream during SDP application,
+                // even though the negotiated media direction is send-only.
+                .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
                 .setAudioDeviceModule(adm).createPeerConnectionFactory();
         }finally{adm.release();}
         PeerConnection.RTCConfiguration cfg=new PeerConnection.RTCConfiguration(Collections.emptyList());
@@ -89,7 +92,7 @@ final class Mirror implements PeerConnection.Observer, DataChannel.Observer {
         }
         tx.setParameters(params);
         peer.setBitrate(null,Math.min(3500000,quality.bitrate),quality.bitrate);
-        sharingSound=wantsAudio && playback.start(mp);
+        sharingSound=wantsAudio && playback.start(owner,mp,null);
         if(sharingSound){
             MediaConstraints mc=new MediaConstraints();
             for(String key:new String[]{"googEchoCancellation","googAutoGainControl","googNoiseSuppression","googHighpassFilter"})
@@ -213,6 +216,8 @@ final class Mirror implements PeerConnection.Observer, DataChannel.Observer {
         main.postDelayed(this,3000);
     }};
     void test(){playback.test();}
+    void checkMix(){if(sharingSound && !closed)playback.checkMix();}
+    void retrySound(){if(sharingSound && !closed)playback.retry();}
     private String audioState(JSONObject stats){
         if(!wantsAudio)return "静音";
         return sharingSound?playback.status(stats,false):"内部声音不可用，已静音";
@@ -258,8 +263,9 @@ final class Mirror implements PeerConnection.Observer, DataChannel.Observer {
                 lastReport=SystemClock.elapsedRealtime();
                 requestDisplay();
                 measure();
+                if(sharingSound)owner.soundNotice(playback.notice(s));
                 String speeds=captured>=0?"手机采集 "+captured+"  ·  发送 "+sent+" 帧/秒\n":"";
-                owner.update(w>0?"兼容模式 · 投整屏":"已连接",speeds+report+refreshRate(s)+"\n"+audioState(s));
+                owner.sampled(w>0?"兼容模式 · 投整屏":"已连接",speeds+report+refreshRate(s)+"\n"+audioState(s));
             });
         }catch(Exception ignored){}
     }

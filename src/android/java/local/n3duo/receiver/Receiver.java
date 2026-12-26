@@ -64,6 +64,7 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
                 .setUseStereoOutput(true).setEnableVolumeLogger(false).createAudioDeviceModule();
+            adm.setAudioRecordEnabled(false);
             try {
                 PeerConnectionFactory.Options options=new PeerConnectionFactory.Options();
                 options.disableNetworkMonitor=true;
@@ -274,7 +275,7 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
             rect(c,80,57,52,43,12,ACCENT);
             rect(c,91,68,31,20,4,INK);rect(c,94,71,25,14,2,ACCENT);rect(c,99,90,15,3,2,INK);
             label(c,"映页",149,91,31,WHITE,true);
-            label(c,"N3   DUO     1.6",232,89,18,ACCENT,true);
+            label(c,"N3   DUO     1.6.1",232,89,18,ACCENT,true);
             p.setTextAlign(Paint.Align.RIGHT);
             label(c,display,1190,89,19,MUTED,false);
             p.setTextAlign(Paint.Align.LEFT);

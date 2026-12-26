@@ -3,6 +3,7 @@ package local.n3duo.phone;
 import android.Manifest;
 import android.app.*;
 import android.content.*;
+import android.content.ClipboardManager;
 import android.content.pm.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
@@ -24,7 +25,10 @@ public final class CastActivity extends Activity implements CastService.Observer
     private ScrollView scroll;
     private LinearLayout page,form,selector,live;
     private TextView tip,search,primary,soundHelp,qualityBtn,headline,readout,foot,testAudio;
-    private Switch audio;
+    private Switch audio,meter;
+    private TextView refresh,systemLink,copyStats;
+    private LinearLayout extraTools;
+    private boolean openWhenStopped;
     private EditText ip,pin;
     private Finder finder;
     private int quality=1,peak=60;
@@ -108,7 +112,7 @@ public final class CastActivity extends Activity implements CastService.Observer
         LinearLayout head=group(page,true,0);
         ImageView icon=add(head,new ImageView(this),32,32,0,0);icon.setImageResource(getApplicationInfo().icon);
         add(head,label("  映页",21,TEXT,true),0,-2,0,1);
-        TextView mark=add(head,label("N3   DUO",12,ACCENT,true),-2,-2,0,0);
+        TextView mark=add(head,label("N3 DUO    1.6.1",12,ACCENT,true),-2,-2,0,0);
         mark.setLetterSpacing(.10f);
         selector=group(page,true,18);
         selector.setPadding(dp(4),dp(4),dp(4),dp(4));selector.setBackground(surface(CARD,16,BORDER));
@@ -148,6 +152,8 @@ public final class CastActivity extends Activity implements CastService.Observer
         tip=line(form,"",13,ACCENT,12,false);tip.setMinHeight(dp(20));
         primary=action(form,"开始整屏投影",9,ACCENT,INK);primary.setOnClickListener(v->validate());
         foot=line(form,"共享时，通知和切换后的应用也会显示。请先收好隐私内容。可从通知栏停止投屏。",13,MUTED,12,false);
+        TextView fallback=action(form,"声音受限？试用系统投屏",12,0xff17333c,ACCENT);
+        fallback.setTextSize(15);fallback.setOnClickListener(v->chooseSystemCast());
         setupVideo();
         live=group(page,false,12);
         LinearLayout panel=card(live,0);
@@ -155,15 +161,86 @@ public final class CastActivity extends Activity implements CastService.Observer
         headline=line(panel,"",24,TEXT,18,true);
         readout=line(panel,"",15,MUTED,11,false);
         readout.setMinHeight(dp(60));readout.setLineSpacing(dp(6),1);
-        testAudio=action(live,"投影试音  ·  两声短音",14,0xff173d42,ACCENT);
-        testAudio.setOnClickListener(v->{
-            if(CastService.active && CastService.testable)
-                startService(new Intent(this,CastService.class).setAction(CastService.TEST));
-        });
-        action(live,"停止投屏",18,0xffffc3ae,0xff451e18).setOnClickListener(v->
-            startService(new Intent(this,CastService.class).setAction(CastService.STOP)));
+        meter=add(panel,new Switch(this),-1,-2,8,0);
+        meter.setText("在投影上显示刷新率");meter.setTextSize(15);meter.setTextColor(TEXT);
+        meter.setMinHeight(dp(46));meter.setSwitchPadding(dp(10));
+        meter.setOnClickListener(v->command(CastService.METER));
+        LinearLayout tools=group(live,true,12);
+        testAudio=action(tools,"声音诊断",0,0xff173d42,ACCENT);
+        testAudio.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        testAudio.setOnClickListener(v->showSoundTools());
+        refresh=action(tools,"刷新画面",0,0xff1b3448,TEXT);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.leftMargin=dp(8);
+        refresh.setLayoutParams(p);refresh.setOnClickListener(v->command(CastService.REFRESH));
+        action(live,"停止投屏",12,0xffffc3ae,0xff451e18).setOnClickListener(v->command(CastService.STOP));
+        extraTools=group(live,true,12);
+        copyStats=action(extraTools,"复制诊断",0,0xff1b3448,TEXT);
+        copyStats.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        copyStats.setTextSize(15);copyStats.setOnClickListener(v->copyDiagnostics());
+        systemLink=action(extraTools,"试用系统投屏",0,0xff17333c,ACCENT);
+        LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,-2,1);right.leftMargin=dp(8);
+        systemLink.setLayoutParams(right);
+        systemLink.setTextSize(15);systemLink.setOnClickListener(v->chooseSystemCast());
         liveTip=line(live,"",14,MUTED,14,false);
         page.requestFocus();switchMode(CastService.active && CastService.fileMode);changed();
+    }
+    private void command(String action){
+        if(!CastService.active)return;
+        Intent i=new Intent(this,CastService.class).setAction(action);
+        if(CastService.METER.equals(action))i.putExtra("enabled",meter.isChecked());
+        startService(i);
+    }
+    private void copyDiagnostics(){
+        String text=CastService.diagnostics();
+        if(text.isEmpty()){
+            Toast.makeText(this,"正在等待投影回执",Toast.LENGTH_SHORT).show();return;
+        }
+        try{
+            ClipboardManager cm=getSystemService(ClipboardManager.class);
+            cm.setPrimaryClip(ClipData.newPlainText("映页投屏诊断",text));
+            if(Build.VERSION.SDK_INT<33)
+                Toast.makeText(this,"已复制帧率与声音状态，不含画面和配对码",Toast.LENGTH_SHORT).show();
+        }catch(RuntimeException e){
+            Toast.makeText(this,"无法复制，请查看上方的投屏状态",Toast.LENGTH_SHORT).show();
+        }
+    }
+    private void showSoundTools(){
+        if(!CastService.active || !CastService.testable)return;
+        String[] options={"内录自检　手机播放两声并检测","投影试音　只给投影端发两声","重连内录　保留当前画面","打开系统投屏设置"};
+        new AlertDialog.Builder(this).setTitle("声音诊断").setItems(options,(d,n)->{
+            if(n==0){
+                new AlertDialog.Builder(this).setTitle("检查手机内录？")
+                    .setMessage("请先暂停其他媒体，调低手机和投影音量。手机会播放两声短音，映页检查能否从系统内部声音采到它们。投影端也可能响，不会打开麦克风。")
+                    .setPositiveButton("播放并检测",(v,id)->command(CastService.CHECK))
+                    .setNegativeButton("取消",null).show();
+            }else if(n==1)command(CastService.TEST);
+            else if(n==2){
+                command(CastService.RETRY);
+                Toast.makeText(this,"正在重新连接内部声音",Toast.LENGTH_SHORT).show();
+            }else chooseSystemCast();
+        }).setNegativeButton("关闭",null).show();
+    }
+    private void chooseSystemCast(){
+        if(waiting)return;
+        boolean active=CastService.active;
+        new AlertDialog.Builder(this).setTitle("试用手机系统投屏")
+            .setMessage((active?"继续会先停止本次映页共享。":"")+
+                "在投影仪上打开支持安卓同屏的系统接收功能，再从手机设置中选择设备。系统会自行处理声音，效果取决于双方支持的协议和播放应用。映页不会自动投放。")
+            .setPositiveButton(active?"停止并打开设置":"打开设置",(d,n)->{
+                if(CastService.active){openWhenStopped=true;command(CastService.STOP);}
+                else openCastSettings();
+            }).setNegativeButton("取消",null).show();
+    }
+    private void openCastSettings(){
+        stopSearch(false);
+        try{
+            startActivity(new Intent(android.provider.Settings.ACTION_CAST_SETTINGS));return;
+        }catch(ActivityNotFoundException|SecurityException ignored){}
+        Toast.makeText(this,"请在系统设置中搜索「投屏」或「无线显示」",Toast.LENGTH_LONG).show();
+        for(String action:new String[]{android.provider.Settings.ACTION_WIRELESS_SETTINGS,android.provider.Settings.ACTION_SETTINGS}){
+            try{startActivity(new Intent(action));return;}
+            catch(ActivityNotFoundException|SecurityException ignored){}
+        }
     }
     private TextView tab(String label,boolean movie){
         TextView t=add(selector,label(label,15,TEXT,true),0,-2,0,1);
@@ -262,7 +339,7 @@ public final class CastActivity extends Activity implements CastService.Observer
     private void chooseQuality(){
         int length=Quality.count(peak);
         String[] options=new String[length];
-        int[] order=length==9?new int[]{6,4,7,5,8,0,1,2,3}:length==8?new int[]{6,4,7,5,0,1,2,3}:new int[]{4,5,0,1,2,3};
+        int[] order=Quality.order(peak);
         int selected=0;
         for(int i=0;i<length;i++){
             int k=order[i];if(k==quality)selected=i;
@@ -275,7 +352,7 @@ public final class CastActivity extends Activity implements CastService.Observer
     private void showQuality(){qualityBtn.setText(Quality.get(quality).label(peak)+"     ›");}
     private void audioHelp(){
         soundHelp.setText(Build.VERSION.SDK_INT<29?"内部声音需要安卓 10 或更高版本":audio.isChecked()?
-            "仅共享允许内录的媒体声音，不用麦克风。连接后可试音。":"打开后可在投影端听到允许内录的应用声音。");
+            "只传允许内录的声音，不开麦克风。手机仍会出声。连接后可做内录自检。":"打开后可在投影端听到允许内录的应用声音。");
     }
     private void hideKeys(){
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(page.getWindowToken(),0);page.requestFocus();
@@ -379,8 +456,13 @@ public final class CastActivity extends Activity implements CastService.Observer
             if(readout.getMinLines()!=lines)readout.setMinLines(lines);
             readout.setText(CastService.detail);
             testAudio.setVisibility(CastService.testable?View.VISIBLE:View.GONE);
+            refresh.setVisibility(CastService.directSession?View.VISIBLE:View.GONE);
+            meter.setVisibility(CastService.canMeter?View.VISIBLE:View.GONE);
+            meter.setChecked(CastService.showMeter);
+            extraTools.setVisibility(CastService.fileMode?View.GONE:View.VISIBLE);
+            systemLink.setVisibility(CastService.testable?View.VISIBLE:View.GONE);
             liveTip.setText(CastService.fileMode?"仅分享选定的视频。可继续使用其他应用，请保持 Wi-Fi 连接。":
-                (CastService.testable?"试音只发到投影端。若能听到短音，应用却无声，请用相册里的普通视频对照。部分应用不允许内录。\n\n":"")+
+                (CastService.testable?"手机继续出声是正常的。投影没声音时，点「声音诊断」检查。若内录自检和投影试音均正常，只有抖音等应用静音，可能受应用或系统限制，可尝试系统投屏。\n\n":"")+
                 "切换应用可继续共享，锁屏会停止投屏。");
         }else if(!waiting){
             primary.setEnabled(true);
@@ -388,6 +470,7 @@ public final class CastActivity extends Activity implements CastService.Observer
             if(videoMode && !CastService.status.equals("准备连接"))videoTip.setText(CastService.status);
         }
         if(was!=on)scroll.scrollTo(0,0);
+        if(!on && openWhenStopped && started){openWhenStopped=false;openCastSettings();}
     }
     @Override protected void onStart(){
         super.onStart();started=true;CastService.observer=this;changed();

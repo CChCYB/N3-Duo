@@ -60,14 +60,14 @@ final class PairClient implements Closeable {
                 BufferedInputStream in=new BufferedInputStream(tls.getInputStream());
                 OutputStream out=tls.getOutputStream();
                 JSONObject login=new JSONObject().put("app","n3duo-1").put("pin",code.substring(4));
-                if(direct!=null)login.put("fast",1);
+                if(direct!=null)login.put("fast",1).put("stream",2).put("speed",1);
                 send(out,login);
                 JSONObject hello=read(in);
                 if(cancelled)throw new IOException("已取消");
                 if(direct!=null){
                     // Older receivers leave the PIN valid until they receive an offer.
                     if(hello.optInt("fast")!=1)return null;
-                    send(out,direct.request());
+                    send(out,direct.request(hello));
                     read(in);
                     db.edit().putString(key,check.fingerprint).apply();
                     if(cancelled)throw new IOException("已取消");

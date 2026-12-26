@@ -122,7 +122,8 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback {
                     if(rejected!=null && f.width==rejected.width && f.height==rejected.height && f.fps==rejected.fps)continue;
                     rejected=null;
                     int previous=width>0?width:w;
-                    boolean switchScreen=speed?previous!=f.width:(previous==3840)!=(f.width==3840);
+                    boolean switchScreen=speed?DisplayFit.changed(previous,height>0?height:h,f.width,f.height):
+                        (previous==3840)!=(f.width==3840);
                     if(decoder!=null)decoder.close();
                     width=f.width;height=f.height;format=f;retried=false;needKey=false;
                     ui.post(()->{if(!closed){

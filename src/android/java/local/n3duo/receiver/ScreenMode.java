@@ -57,20 +57,13 @@ final class ScreenMode implements SurfaceHolder.Callback {
         }catch(Exception ignored){}
     }
     void request(int w,int h,int fps){
-        if(w<1 || h<1 || fps<1 || w>3840 || h>2160 || fps>240)return;
+        if(w<1 || h<1 || fps<1 || Math.max(w,h)>3840 || Math.min(w,h)>2160 || fps>240)return;
         try{
             Display d=display();
             Display.Mode selected=d.getMode();
             for(Display.Mode candidate:d.getSupportedModes()){
-                boolean meets=width(candidate)>=w && height(candidate)>=h;
-                boolean found=width(selected)>=w && height(selected)>=h;
-                int area=width(candidate)*height(candidate);
-                int oldArea=width(selected)*height(selected);
-                float speed=candidate.getRefreshRate(),oldSpeed=selected.getRefreshRate();
-                if(meets && !found ||
-                    meets && found && (speed>oldSpeed+.1f || Math.abs(speed-oldSpeed)<.1f && area>oldArea) ||
-                    !meets && !found && (area>oldArea || area==oldArea && speed>oldSpeed+.1f))
-                    selected=candidate;
+                if(DisplayFit.prefer(w,h,width(candidate),height(candidate),candidate.getRefreshRate(),
+                    width(selected),height(selected),selected.getRefreshRate()))selected=candidate;
             }
             // Request the fastest refresh preserving the requested resolution. Never
             // assume this advisory request was granted. Report the live Display state.

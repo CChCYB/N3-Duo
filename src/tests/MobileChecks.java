@@ -5,12 +5,29 @@ import java.nio.ByteBuffer;
 import java.util.*;
 import local.n3duo.shared.Wire;
 import local.n3duo.receiver.OutputClock;
+import local.n3duo.receiver.DisplayFit;
 
 /** Deterministic host checks. No Android device or network is contacted. */
 public final class MobileChecks {
     static int checks;
     static void require(boolean ok,String note){
         if(!ok)throw new AssertionError(note);checks++;
+    }
+    static void displayFit(){
+        for(int[] size:new int[][]{{864,1920},{1080,1920},{720,1280},{540,960}}){
+            int w=size[0],h=size[1];
+            require(!DisplayFit.changed(w,h,h,w),"rotate without resetting the projector mode");
+            require(DisplayFit.changed(w,h,3840,2160),"detect resolution switch");
+            for(int i=0;i<2;i++){
+                require(DisplayFit.prefer(w,h,1920,1080,240,3840,2160,60),"fast 1080p fits");
+                require(!DisplayFit.prefer(w,h,3840,2160,60,1920,1080,240),"avoid slow UHD fallback");
+                require(DisplayFit.prefer(w,h,3840,2160,120,1920,1080,120),"same Hz preserves more pixels");
+                int t=w;w=h;h=t;
+            }
+        }
+        require(!DisplayFit.prefer(864,1920,1280,720,240,1920,1080,120),"keep full HD");
+        require(!DisplayFit.prefer(3840,2160,1920,1080,240,3840,2160,60),"preserve actual UHD");
+        require(DisplayFit.prefer(2160,3840,1920,1080,60,1280,720,240),"if no mode fits, prefer larger surface");
     }
     static void outputClock(){
         require(OutputClock.interval(60,240)==0,"preserve low-rate delivery");
@@ -43,9 +60,12 @@ public final class MobileChecks {
         for(int n=0;n<fps*5;n++){
             long now=start+n*period;
             while(!acks.isEmpty() && (now<stop || now>=end) && now-acks.peek()>=7000){
-                require(g.acknowledge(acks.remove()),"ordered ack");
+                long token=acks.remove();
+                require(g.acknowledge(token),"ordered ack");
+                require(g.presented(token,now),"ordered output");
             }
             if(g.reserve(now)){
+                require(g.encoded(now,now+500).stamp==now,"encoder mapping");
                 acks.add(now);last=n;sent++;
                 if(firstAfter<0 && now>=end)firstAfter=n;
             }else skipped++;
@@ -194,9 +214,190 @@ public final class MobileChecks {
         r.observe(93000,10,0,.2,0);
         require(!r.current(93000) && !r.recent(93000),"reset RTP source");
     }
+    static void delivery(){
+        for(int fps:new int[]{30,60,90,120,144,240}){
+            FrameGate g=new FrameGate();g.reset(fps);
+            long start=42000000L,step=1000000L/fps,last=0;
+            int high=0;
+            for(int i=0;i<fps*2;i++){
+                long t=start+i*step;
+                if(g.reserve(t)){
+                    FrameGate.Draw f=g.encoded(t,t+1000);
+                    require(f.stamp==t && !f.repeat,"encoded unique original");
+                    require(g.acknowledge(t),"receive frees network only");
+                    require(!g.acknowledge(t),"duplicate input receipt");
+                    high++;last=t;
+                }
+            }
+            int expected=fps>120?6:fps>60?4:3;
+            require(high==expected && g.sending()==0 && g.pending()==expected,"bound output across fast input ACKs");
+            long now=start+2000000;
+            require(g.decoderStuck(now) && g.drain(now),"detect downstream stall");
+            require(g.reserve(now,true),"one marked drain past the limit");
+            require(g.encoded(now,now+1).repeat && g.acknowledge(now),"tagged drain accepted");
+            require(!g.drain(now+1000000),"no endless repeats");
+            require(!g.presented(last+1,now+2),"reject foreign stamps");
+            require(g.presented(now,now+10) && g.pending()==0 && !g.presented(now,now+11),"cumulative display receipt");
+            require(g.reserve(now+step),"newest texture immediately after unblock");
+            System.out.printf(Locale.US,"display stall: target=%d pending=%d (unbounded receive-only simulation=%d) recovery lag=0 source frames%n",fps,high,2*fps);
+        }
+        FrameGate g=new FrameGate();g.reset(120);
+        require(g.reserve(1000000) && g.reserve(1010000) && g.reserve(1020000),"3 draws");
+        require(!g.acknowledge(1000000),"no premature ACK");
+        require(g.encoded(1010000,1021000).stamp==1010000 && g.missing==1,"missing codec sample");
+        require(g.encoded(1020500,1023000).stamp==1020000,"rounded pts");
+        require(g.encoded(1021000,1024000)==null,"no duplicate callback");
+        require(g.presented(1020000,1030000) && g.pending()==0,"render before input");
+        require(!g.acknowledge(1020000),"old input ignored");
+        require(g.reserve(2000000) && g.encoded(0,2000300).stamp==2000000,"vendor timestamp rewrite");
+        require(g.transportAge(2100000)==99700 && !g.drain(2100000),"do not drain on blocked transport");
+        require(g.acknowledge(2000000) && !g.drain(2030000) && g.drain(2050000),"isolated tap drain");
+        require(g.presented(2000000,2051000) && !g.drain(2100000),"no idle duplicate after output");
+        require(g.reserve(2200000) && g.encoderAge(3100000)==900000,"encoder hang");
+        g.reset(60);
+        // An idle decoder holds two optional copies for a long time. They
+        // must never count as real latency or force a reset on the next tap.
+        for(int i=0;i<3;i++){
+            long token=4000000+i*120000;
+            if(i>0)require(g.drain(token),"bounded two-frame hold");
+            require(g.reserve(token,i>0) && g.encoded(token,token+1000)!=null && g.acknowledge(token),"decoder test draw");
+        }
+        require(!g.drain(4400000) && g.presented(4000000,4250000),"drain stops after two copies");
+        require(g.displayDelay==250000 && g.originals()==0 && g.age(6000000)==0,"do not count old drain copies");
+        require(!g.queued(true),"old repeats are not pressure");
+        require(g.reserve(7000000) && g.encoded(7000000,7000100)!=null && g.acknowledge(7000000),"first tap after idle");
+        require(!g.queued(false) && g.queued(true),"wait for a new original before cutting quality");
+        require(!g.decoderStuck(7000500) && g.presented(4240000,7004000) && g.displayDelay<0,"late copy does not cause recovery or inflate delay");
+        require(g.presented(7000000,7020000) && g.displayDelay==20000,"actual click latency");
+        require(g.reserve(8000000) && !g.acknowledge(8000000),"reopen boundary pending");
+        require(!g.confirmStall(8900000) && !g.confirmStall(9250000),"avoid timer false positive");
+        require(g.encoded(8000000,9280000)!=null && !g.confirmStall(9440000),"encoder callback wins");
+        require(g.acknowledge(8000000) && !g.confirmStall(9600000),"new receipt cancels recovery");
+        require(g.confirmStall(10100000),"persistent decoder hang triggers recovery");
+        require(g.presented(8000000,10101000) && !g.confirmStall(10200000),"display recovers");
+        g.reset(60);
+        require(g.encoderAge(9000000)==0 && !g.presented(8000000,9000000),"restart boundary");
+        require(g.reserve(11000000) && g.encoded(11000000,11000100)!=null,"key recovery first draw");
+        require(!g.needsKey(12000000),"do not send a key over a blocked network");
+        g.retireDelivered();
+        require(g.pending()==1 && g.acknowledge(11000000),"in-flight history intact");
+        require(!g.needsKey(11400000) && g.needsKey(11800000),"stalled tap requests fresh key first");
+        g.retireDelivered();
+        require(g.pending()==0 && !g.presented(11000000,12000000),"ignore retired receipt");
+        require(g.reserve(12000000) && g.encoded(12000000,12000300)!=null && g.presented(12000000,12510000),"slow path measurement");
+        for(long t:new long[]{13000000,13020000}){
+            require(g.reserve(t) && g.encoded(t,t+300)!=null && g.acknowledge(t),"slow path draw");
+        }
+        require(!g.needsKey(13900000) && !g.decoderStuck(13900000),"short spike on slow decoder");
+        require(g.needsKey(14700000) && !g.confirmStall(14700000) && g.confirmStall(15800000),"persistent slow decoder still restarts");
+    }
+    static void pace(){
+        for(int peak:new int[]{60,75,90,120,144,165,239,240}){
+            int[] order=Quality.order(peak);
+            require(order.length==Quality.count(peak) && order[0]==Quality.preferred(peak),"preset order");
+            boolean[] seen=new boolean[order.length];
+            for(int k:order){require(!seen[k],"distinct choices");seen[k]=true;}
+            Quality q=Quality.get(order[0]);
+            require(q.limit==1920 && q.direct && q.negotiate(peak,240,240)==peak,"1080p default respects phone");
+            require(q.negotiate(peak,60,120)==60 && q.negotiate(peak,240,60)==60,"display / AVC cap");
+            require(q.negotiate(peak,0,0)==peak,"legacy capability");
+        }
+        MobilePace m=new MobilePace();
+        m.reset(120,18000000);
+        for(int i=1;i<=4;i++){
+            m.input(1000*i);m.backlog(1000*i,120000,190000);
+        }
+        require(m.bits()==18000000,"sparse status redraws do not reduce bitrate");
+        m.reset(120,18000000);
+        for(int i=0;i<4;i++)m.input(900+i*10);
+        m.backlog(1000,90000,95000);
+        require(m.bits()==12600000 && m.rate()==120,"early transport pressure");
+        m.backlog(1100,290000,300000);
+        require(m.bits()==12600000,"cut cooldown");
+        for(int i=0;i<8;i++)m.feedback(2000+1000*i,120,1,1,1,80,200,false,3);
+        require(m.rate()==120 && m.bits()==12600000,"static scene not overload");
+        for(int i=0;i<3;i++)m.feedback(10000+1000*i,120,110,65,39,70,175,false,3);
+        require(m.rate()==100 && m.bits()>=4500000,"step down without resize");
+        for(int i=0;i<24;i++)m.feedback(13000+1000*i,120,120,98,98,10,28,false,2);
+        require(m.rate()==120 && m.bits()==18000000,"healthy recovery");
+        m.feedback(37000,60,115,100,50,18,24,false,2);
+        require(m.rate()==120,"isolated refresh reading");
+        m.feedback(38000,60,115,100,50,18,24,false,2);
+        require(m.rate()==60,"sustained display ceiling");
+        for(int i=0;i<20;i++)m.feedback(39000+1000*i,60,120,60,60,10,28,false,1);
+        require(m.rate()==60,"respect display during recovery");
+        m.feedback(60000,60,90,60,60,10,28,true,1);
+        require(m.bits()<18000000,"allow headroom for audio");
+        for(int i=0;i<20;i++)m.feedback(61000+1000*i,60,90,40,30,87,198,true,3);
+        require(m.rate()==24 && m.bits()==4500000,"finite lower bounds");
+    }
+    static void audioMix(){
+        for(int hz:new int[]{44100,48000})for(int ch:new int[]{1,2}){
+            PcmFrames block=new PcmFrames(hz,ch);
+            Random r=new Random(hz+ch);int total=0;
+            for(int frame=0;frame<60;frame++){
+                while(block.remaining()!=0){
+                    int n=1+r.nextInt(Math.min(block.remaining(),110));
+                    for(int i=0;i<n;i++){
+                        int j=block.offset()+i;
+                        block.data[j]=(short)(j%ch==0?1800:-2500);
+                    }
+                    total+=n;
+                    require(block.add(n)==(block.remaining()==0),"partial read");
+                }
+                byte[] data=new byte[Wire.PCM_BYTES];
+                require(block.emit(data)==(ch==1?1800:2500),"channel peak");
+                for(int i=0;i<data.length;i+=4){
+                    require(((data[i+1]<<8)|(data[i]&255))==1800,"no zero-filled tail");
+                    require(((data[i+3]<<8)|(data[i+2]&255))==(ch==1?1800:-2500),"channel conversion");
+                }
+            }
+            require(total==60*hz/100*ch,"no skipped source samples");
+            block.data[0]=Short.MIN_VALUE;block.add(block.data.length);
+            require(block.emit(new byte[1920])==32768,"negative full scale");
+        }
+        MixHealth h=new MixHealth();h.opened(1000);
+        require(!h.stalled(2499,0,false) && h.stalled(2600,0,false),"no-data timeout");
+        require(h.stalled(2700,-6,true),"dead recorder");
+        h.opened(4000);
+        require(!h.stalled(4030,-3,false) && !h.stalled(4040,-2,false) && h.stalled(4050,-3,false),"persistent errors");
+        h.route(5000,true,false,false);
+        for(long t=5000;t<10000;t+=10){
+            require(!h.stalled(t,960,false),"zero PCM is data");h.samples(t,0);
+        }
+        require(h.state(10000).contains("播放中") && !h.heard(10000),"silent mix evidence");
+        h.route(10200,false,false,false);
+        require(h.state(15000).contains("刚才媒体播放"),"remember after switching back");
+        require(!h.state(45000).contains("刚才媒体播放"),"expire stale result");
+        h.route(46000,true,false,true);
+        require(h.state(46000).contains("系统正在静音"),"concurrent capture");
+        h.route(47000,true,false,false);h.samples(47000,240);
+        require(h.heard(47100) && !h.state(47100).contains("静音"),"sound after returning from silent app");
+        h.route(52000,true,true,false);
+        require(h.state(52000).contains("音量为零"),"muted phone");
+        h.opened(60000);
+        for(int i=0;i<30;i++)require(h.backoff()<=8000,"limit recovery retries");
+        require(!h.stalled(65000,960,false) && h.backoff()==250,"reset backoff");
+        MixProbe check=new MixProbe();
+        require(check.begin(1000) && !check.begin(1100),"single probe");
+        byte[] chime=PlaybackTone.complete();
+        for(int i=0;i<60;i++)check.check(Arrays.copyOfRange(chime,i*1920,i*1920+1920),1300+10*i);
+        require(check.status(2300).contains("通过"),"recognized captured signal");
+        require(check.begin(3000),"repeat on demand");
+        for(int i=0;i<60;i++){
+            byte[] wrong=new byte[1920];
+            for(int j=0;j<480;j++){
+                int y=(int)(4000*Math.sin(2*Math.PI*440*j/48000));
+                wrong[j*4]=(byte)y;wrong[j*4+1]=(byte)(y>>8);
+            }
+            check.check(wrong,3300+i*10);
+        }
+        require(!check.status(7300).contains("通过"),"ordinary playback cannot pass self-test");
+        System.out.println("PASS partial PCM, dual rate mono/stereo, signal vs silence vs interrupted capture and two-tone validation");
+    }
     public static void main(String[] args)throws Exception{
-        require(Quality.preferred(120)==6 && Quality.count(120)==8,"Xiaomi 14 presets");
-        require(Quality.count(60)==6 && Quality.count(240)==9,"display caps");
+        require(Quality.preferred(120)==7 && Quality.count(120)==8,"Xiaomi 14 presets");
+        require(Quality.count(60)==6 && Quality.count(240)==10,"display caps");
         int[] portrait=Quality.get(6).size(1200,2670),wide=Quality.get(6).size(2670,1200);
         require(portrait[0]==576 && portrait[1]==1280 && wide[0]==1280 && wide[1]==576,"aspect ratio");
         SoundWindow w=new SoundWindow();
@@ -207,7 +408,8 @@ public final class MobileChecks {
         require(w.queuedLimit()==8 && w.room(1900,9)==1 && w.room(1900,10)==0,"100 ms ceiling");
         require(w.room(1900,0)==4,"block bound");
         require(w.room(15000,8)==0 && w.room(21000,6)==0 && w.room(27000,4)==0 && w.queuedLimit()==5,"restores short window");
-        outputClock();gate(60,2);gate(120,3);gate(240,4);media();sound();rtcSound();
+        displayFit();outputClock();gate(60,2);gate(120,3);gate(240,4);media();sound();rtcSound();
+        delivery();pace();audioMix();
         System.out.println("PASS "+checks+" checks");
     }
 }

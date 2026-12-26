@@ -47,12 +47,12 @@ details{padding:12px 0 3px;border-top:1px solid var(--border);font-size:14px}sum
 <svg class="logo" viewBox="0 0 44 44" aria-hidden="true"><rect x="3" y="6" width="38" height="27" rx="7" fill="none" stroke="currentColor" stroke-width="3"/><path d="M10 20h5l4-8 5 15 4-7h6M15 39h14" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
 <h1>映页 · N3 帧率诊断</h1>
 </div>
-<small>1.6.0　离线使用 · 不连接设备</small>
+<small>1.6.1　离线使用 · 不连接设备</small>
 </header>
 <section class="panel">
 <div class="between"><h2>从哪一步开始掉帧？</h2>
-<div class="controls"><select id="preset" aria-label="选择读数或对照示例"><option value="initial">已知读数</option><option value="source">示例 · 采集偏低</option><option value="send">示例 · 发送偏低</option><option value="receive">示例 · 接收偏低</option><option value="decode">示例 · 解码偏低</option><option value="render">示例 · 提交偏低</option><option value="empty">空白读数</option><option value="edit" disabled>手动填写</option></select></div></div>
-<p class="step">投影上按 ↑ 打开角标。连续滚动约 10 秒，在电脑「查看诊断详情」中读取最近几次的中位数。</p>
+<div class="controls"><select id="sender" aria-label="投屏来源"><option value="pc">电脑互动</option><option value="phone">手机直连</option></select><select id="preset" aria-label="选择读数或对照示例"><option value="initial">已知读数</option><option value="source">示例 · 采集偏低</option><option value="send">示例 · 发送偏低</option><option value="receive">示例 · 接收偏低</option><option value="decode">示例 · 解码偏低</option><option value="render">示例 · 提交偏低</option><option value="empty">空白读数</option><option value="edit" disabled>手动填写</option></select></div></div>
+<p class="step" id="instructions">投影上按 ↑ 打开角标。连续滚动约 10 秒，在电脑「查看诊断详情」中读取最近几次的中位数。</p>
 <div class="layout">
 <div>
 <div class="rowhead"><span>按同一时段的读数填写</span><span>帧/秒</span></div>
@@ -61,10 +61,13 @@ details{padding:12px 0 3px;border-top:1px solid var(--border);font-size:14px}sum
 <div>
 <div class="meta"><label for="hz">投影显示刷新率</label><div><input type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="未知" id="hz"> Hz</div></div>
 <div id="result" role="status" aria-live="polite" class="summary"><h3 id="headline"></h3><p id="advice"></p></div>
-<details id="copy"><summary>粘贴电脑诊断读数</summary>
-<label for="paste" class="small">点「复制诊断数据」粘贴全文，也能单独粘贴五项中位数。</label>
+<details id="copy"><summary>粘贴电脑或手机直连读数</summary>
+<label for="paste" class="small">电脑点「复制诊断数据」，手机直连点「复制诊断」。同时有两组手机读数时优先分析切回前的状态。</label>
 <input type="text" id="paste" maxlength="5000" autocomplete="off" placeholder="粘贴后自动识别读数" class="full">
 <div id="bad" role="alert"></div></details>
+<details id="mobileHelp" hidden><summary>只有手机出声时怎么判断？</summary>
+<p class="small">在「声音诊断」中先点「投影试音」。听不到两声时，检查投影音量和音响输出。然后暂停其他媒体，点「内录自检」。自检不通过时可点「重连内录」。</p>
+<p class="small">如果相册有声，但某个应用提示内录静音，可能是播放应用或系统限制。可试用手机系统投屏。安卓允许手机继续外放，建议先保留两端音量。</p></details>
 <p class="small">显示刷新率与内容帧率分开统计。角标可以排除程序补发的静止样本，无法判断网页本身的重复画面。提交后还要经过系统显示和投影处理。</p>
 </div></div>
 </section>
@@ -104,39 +107,58 @@ for(let i=0;i<names.length;i++){
  field.placeholder='未知';field.inputMode='decimal';field.autocomplete='off';
  row.append(label,bar,field);$('rows').append(row);fields.push(field);bars.push(fill);rows.push(row);
 }
-const msgs=[
+const pcGuide=$('instructions').textContent;
+function selectSource(phone){
+ $('sender').value=phone?'phone':'pc';
+ $('instructions').textContent=phone?'连续滑动约 10 秒，再切回映页。点「复制诊断」粘贴到下方，或按同一时段的读数填写。':pcGuide;
+ $('mobileHelp').hidden=!phone;
+ rows[2].querySelector('label').textContent=phone?'编码':'发送';
+}
+$('sender').addEventListener('change',()=>{selectSource($('sender').value==='phone');refresh();});
+const pcMessages=[
  ['采集速度低于目标','先看网页或视频自身的更新速度。打开电脑「测试画面」并投这一页做对照。若只有某个网页偏低，检查播放器设置、后台节流和窗口是否最小化。'],
  ['采集到发送之间有落差','对比「优先 CPU」和「优先显卡」，同时检查编码耗时与回执。回执较慢时，电脑会合并来不及发送的旧画面。'],
  ['接收速度低于发送','对比接收回执和局域网负载。投影端给解码器送入数据太慢也会引起差距。可先暂停其他大流量任务再比较。'],
  ['接收速度高于解码','检查投影端解码耗时和积压。先用 1080p 优先试播，观察是否自动回退。若同一场景多次稳在 120，可用 120 帧档比较延迟。'],
  ['解码后有画面被跳过','按投影遥控器「确定」查看跳过帧数。投影端会优先提交新画面。对比低一档的显示回执和操作响应。']
 ];
+const mobileMessages=[
+ ['手机采集偏低','先观察录屏 Hz 和画面本身的更新速度。持续滚动时再比较。屏幕刷新率高，系统录屏仍可能限帧。'],
+ ['手机编码跟不上采集','看待回执数量与合并帧数。若持续偏高，先检查 Wi-Fi，再试低一档帧率。'],
+ ['接收速度低于手机编码','对照回执时间与音频是否断续，检查 Wi-Fi 信号。投影端解码器输入阻塞也会拖慢接收。'],
+ ['接收速度高于解码','按投影遥控器确定键查看解码用时。保持 1080p，降低一档帧率再比较。'],
+ ['解码后有画面被跳过','确认投影显示 Hz 足够。负载大时程序会跳过部分旧画面，优先跟上滑动操作。']
+];
 const known=n=>Number.isFinite(n);
 function diagnose(v){
+ const phone=$('sender').value==='phone',msgs=phone?mobileMessages:pcMessages;
  const [hz,target,source,sent,received,decoded,shown]=v;
  const a=v.slice(1);
  if(fields.some(e=>!e.validity.valid))return ['请检查输入的读数','每一项可填 0 至 1000 之间的数字，未知数据请留空。',-1];
  if(hz===0||target===0)return ['刷新率或目标尚不可用','等连接稳定后再填显示刷新率和当前目标。暂时没有读数可以留空。',-1];
+ if(phone && source===0)return ['手机暂时没有新画面','检查是否仍在共享屏幕，连续滚动几秒后再看采集数。画面卡住时点「刷新画面」。',1];
  if(source===0)return ['还没有收到源画面','恢复被投窗口，再点电脑端「刷新画面」。若页面静止，先连续滚动再读数。',1];
  if(known(hz)&&known(target)&&hz+1<target)return ['当前显示模式低于目标','投影系统报告 '+hz+' Hz，低于目标 '+target+' 帧/秒。先等模式切换稳定，再检查 N3 目前可用的显示模式。',0];
  for(let i=1;i<a.length;i++){
    const prev=a[i-1],cur=a[i];
    if(!known(prev)||!known(cur))continue;
-   if(cur===0&&prev>0)return [names[i]+'暂时没有新画面','先连续滚动约 10 秒再读数。若一直是 0，请在电脑点击「刷新画面」。'+msgs[i-1][1],i];
+   if(cur===0&&prev>0)return [(phone&&i===2?'编码':names[i])+'暂时没有新画面','先连续滚动约 10 秒再读数。若一直是 0，请点击「刷新画面」。'+msgs[i-1][1],i];
    if(prev>=16&&prev-cur>=6&&cur<prev*.8)return [...msgs[i-1],i];
  }
- if(known(target)&&target<=121&&target>=119&&hz>=239)
+ if(phone && target>=119 && target<=121 && hz>=239 && decoded>=110 && shown>=110)
+    return ['手机目标为 120 帧','投影刷新率为 '+hz+' Hz。高刷屏可重复显示同一张画面。若手机或系统录屏上限为 120 帧，无法传出 240 张不同的画面。'];
+ if(!phone && known(target)&&target<=121&&target>=119&&hz>=239)
    return ['目前目标就是 120 帧','在实时状态查看硬解申报值。若显示 240 Hz 且希望继续试，点「试播 1080p · 240 帧」。设备拒绝时会自动回退。'];
  if(known(decoded)&&known(hz)&&decoded>0&&hz>=decoded*1.5&&a.some(n=>!known(n))){
    const fact='屏幕报告 '+hz+' Hz，解码约 '+decoded+' 帧/秒。';
-   return [fact,'还需要对照目标、采集、发送和接收。'+(hz>=239?'若目标已经是 120，先看硬解申报值，再决定是否试播 240。':'')+'只看这两项无法判断 N3 的解码上限。'];
+   return [fact,'还需要对照目标、采集、编码和接收。'+(!phone&&hz>=239?'若目标已经是 120，先看硬解申报值，再决定是否试播 240。':'')+'只看这两项无法判断 N3 的解码上限。'];
  }
- if(a.slice(1).some(n=>!known(n)))return ['补齐相邻环节的读数','未知数据可以留空。也可粘贴电脑端五个环节的中位数，或者从右上角选择一个示例。'];
+ if(a.slice(1).some(n=>!known(n)))return ['补齐相邻环节的读数','未知数据可以留空。也可粘贴完整诊断数据，或者从右上角选择示例。'];
  if(a.slice(1).some(n=>n<8))return ['先让画面动起来','静止时发送端会减少补发。请使用持续运动的画面或连续滚动，再比较读数。'];
  if(a.slice(1).some((e,j)=>j&&e-a[j]>Math.max(10,a[j]*.2)))
    return ['请用同一时段的中位数','某个下游读数明显高于上游，可能仍在清理积压或切换画质。等约 10 秒重新比较。'];
  if(!known(target)||!known(hz))return ['相邻环节没有明显落差','填入当前目标和投影刷新率，进一步比较源画面和显示模式。'];
- if(shown<target*.8)return ['多处小幅下降累积','从目标到提交的累计差距较大。对比同一网页的编码耗时、回执和跳过帧数。'];
+ if(shown<target*.8)return ['多处小幅下降累积','从目标到提交的累计差距较大。对比同一画面的编码耗时、回执和跳过帧数。'];
  return ['五个环节没有明显落差','如果操作仍有滞后，检查显示回执。交互时优先使用直连，系统投视频的分段缓存会增加等待时间。'];
 }
 function refresh(){
@@ -161,11 +183,28 @@ $('preset').addEventListener('change',()=>{
 });
 $('paste').addEventListener('input',()=>{
  const text=$('paste').value.trim();
+ if(text.includes('手机兼容')){
+   $('bad').textContent='兼容模式没有完整的五项读数。可手动填写已知项目，或改用低延迟直连。';return;
+ }
+ if(text.includes('手机直连') || text.includes('待回执')){
+   const part=text.includes('切回前')?text.split('当前')[0]:text;
+   const get=key=>{
+     const m=part.match(new RegExp(key+'\\s*(\\d+(?:\\.\\d+)?)(?![.\\d])'));
+     return m?Number(m[1]):null;
+   };
+   const values=['投影显示','目标','采集','编码','接收','解码','提交'].map(get);
+   if(values.some(n=>n>1000)||values.slice(2).some(n=>n==null)){
+     $('bad').textContent='未识别到完整的手机直连数据。请检查接收端版本，或手动填写已知项目。';return;
+   }
+   selectSource(true);$('preset').value='edit';$('bad').textContent='';update(values);
+   $('paste').value='';$('copy').open=false;return;
+ }
  const line=text.split(/\r?\n/).find(a=>names.slice(1).every(n=>a.includes(n)))||text;
  const match=line.match(/采集\s*(\d+(?:\.\d+)?)\s*(?:帧\/秒)?\s*(?:→|->)\s*发送\s*(\d+(?:\.\d+)?)\s*(?:帧\/秒)?\s*(?:→|->)\s*接收\s*(\d+(?:\.\d+)?)\s*(?:帧\/秒)?\s*(?:→|->)\s*解码\s*(\d+(?:\.\d+)?)\s*(?:帧\/秒)?\s*(?:→|->)\s*提交\s*(\d+(?:\.\d+)?)(?![.\d])/);
  if(!match||match.slice(1).some(v=>Number(v)>1000)){
    $('bad').textContent=text?'没有识别到完整的五项读数，已保留原值。':'';return;
  }
+ selectSource(false);
  const values=match.slice(1).map(Number);
  $('preset').value='edit';$('bad').textContent='';
  const mode=text.match(/互动直连\s*\d+\s*[×x]\s*\d+\s*\/\s*(\d+(?:\.\d+)?)\s*帧/);

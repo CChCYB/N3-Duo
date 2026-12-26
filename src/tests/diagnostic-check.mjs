@@ -1,0 +1,53 @@
+// Open the shipped offline page with synthetic desktop and phone readings.
+import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
+const {chromium}=createRequire(import.meta.url)('playwright');
+const browser=await chromium.launch({
+  ...(process.env.N3_TEST_CHROME?{executablePath:process.env.N3_TEST_CHROME}:{channel:'chrome'}),
+  args:['--disable-background-networking','--disable-audio-output']
+});
+try{
+  const page=await browser.newPage();
+  const issues=[];
+  page.on('pageerror',e=>issues.push(e.message));
+  await page.route(/^https?:/,r=>{issues.push('Unexpected external request');return r.abort();});
+  await page.goto(new URL('../../帧率诊断.html',import.meta.url).href);
+  const paste=async text=>{
+    await page.evaluate(()=>document.querySelector('#copy').open=true);
+    await page.fill('#paste',text);
+  };
+  const values=()=>page.evaluate(()=>[document.querySelector('#hz'),...document.querySelectorAll('#rows input')].map(e=>e.valueAsNumber));
+  const sample=(read,sent,received,decoded,shown)=>[
+    '864 × 1920  ·  目标 120 帧/秒  ·  18.5 Mbps',
+    '采集 '+read+'  ·  编码 '+sent+'  ·  待回执 2',
+    '接收 '+received+'  ·  解码 '+decoded+'  ·  提交 '+shown,
+    '投影显示  240 Hz  ·  录屏 120 Hz',
+    '回执 26 ms  ·  合并 1 帧',
+    '媒体播放中，内录持续静音  ·  48 kHz 立体声'
+  ].join('\n');
+  await paste('映页 1.6.1 · 手机直连\n切回前（约 2 秒前）\n'+sample(119,68,66.8,66,65)+'\n当前\n'+sample(2,1,1,1,1));
+  assert.equal(await page.inputValue('#sender'),'phone');
+  assert.deepEqual(await values(),[240,120,119,68,66.8,66,65]);
+  assert.match(await page.innerText('#headline'),/编码/);
+  assert(await page.isVisible('#mobileHelp'));
+  await paste(sample(120,120,120,120,119));
+  assert.match(await page.innerText('#headline'),/手机目标/);
+  await paste('手机直连 采集 33 编码 31 待回执 0');
+  assert.match(await page.innerText('#bad'),/未识别/);
+  assert.deepEqual(await values(),[240,120,120,120,120,120,119]);
+  await paste('手机兼容 采集 26 发送 25');
+  assert.match(await page.innerText('#bad'),/兼容/);
+  await paste('互动直连 1920 × 1080 / 240 帧\n投影显示 240 Hz\n采集 238 → 发送 236 → 接收 234 → 解码 119 → 提交 118');
+  assert.equal(await page.inputValue('#sender'),'pc');
+  assert.deepEqual(await values(),[240,240,238,236,234,119,118]);
+  assert.match(await page.innerText('#headline'),/接收速度高于解码/);
+  await page.click('#net');await page.click('#rx');
+  await page.selectOption('#sender','phone');
+  for(const width of [1280,390,320]){
+    await page.setViewportSize({width,height:800});
+    await page.waitForTimeout(120);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'overflow at '+width);
+  }
+  assert.deepEqual(issues,[]);
+  console.log('PASS offline dual-source diagnosis, background readings, invalid data, chart and mobile layout');
+}finally{await browser.close();}

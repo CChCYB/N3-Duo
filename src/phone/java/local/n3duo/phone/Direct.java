@@ -27,13 +27,16 @@ final class Direct {
     private long audioSent,audioAck;
     private volatile long missed,pressureUntil;
     private final SoundWindow audioWindow=new SoundWindow();
-    private long previousMissed;
+    private long previousMissed,previousRemoteDrops;
     private volatile long requestedTest;
     private long confirmedTest,playedTest;
     private volatile boolean closed;
     volatile boolean online;
     private volatile FastCapture capture;
-    private volatile Thread writer,sound;
+    private volatile Thread writer;
+    private int audioTail,negotiated;
+    private boolean tagged,canMeter;
+    private long previousCodecDrops;
     private long previousAt,previousIn,previousOut,previousSkipped,connectedAt;
     private volatile long lastFeedback;
     private long sumUs,samples;
@@ -59,44 +62,42 @@ final class Direct {
             catch(RuntimeException|LinkageError e){fail("无法建立直连，请改用兼容模式");}
         },"N3 Fast handoff").start();
     }
-    JSONObject request()throws JSONException{
+    JSONObject request(JSONObject hello)throws JSONException{
+        int hz=hello.optInt("hz"+quality.shortEdge);
+        int decoder=hello.optInt("rate"+quality.shortEdge);
+        negotiated=quality.negotiate(FastCapture.peak(owner),hz,decoder);
+        tagged=hello.optInt("tagged")==1;canMeter=hello.optInt("meter")==1;
         return new JSONObject().put("fast",1).put("w",quality.limit).put("h",quality.shortEdge)
-            .put("fps",quality.fps).put("audio",audio);
+            .put("fps",negotiated).put("audio",audio);
     }
     private void begin(){
         if(closed)return;
         try{
             Mirror.prepare(owner);
-            CastService.testable=audio;
+            CastService.testable=audio;CastService.canMeter=canMeter;
             owner.update("低延迟直连","正在启动画面"+(audio?"和内部声音":""));
-            capture=new FastCapture(owner,projection,quality,this);
+            capture=new FastCapture(owner,projection,quality,this,negotiated,tagged);
             capture.start();
-            if(audio){
-                sound=new Thread(()->{
-                    try{
-                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE);
-                        if(!closed)playback.start(projection);
-                        int tail=0;
-                        byte[] data=new byte[Wire.PCM_BYTES];
-                        while(!closed){
-                            boolean signal=playback.block(data);
-                            long probe=requestedTest;
-                            if(probe>0 && SystemClock.elapsedRealtime()-probe<700)continue;
-                            // Finish the audio device's current buffer at the end of a
-                            // sound, but do not fill the TLS socket with digital silence.
-                            if(signal)tail=12;
-                            else if(tail>0)tail--;
-                            else continue;
-                            enqueue(new Wire.Packet(Wire.PCM,0,data));
-                            data=new byte[Wire.PCM_BYTES];
-                        }
-                    }catch(RuntimeException e){playback.failed=true;}
-                    finally{playback.close();}
-                },"N3 Playback mix");sound.start();
-            }
+            if(audio)playback.start(owner,projection,this::mix);
             connectedAt=previousAt=SystemClock.elapsedRealtime();
             ui.postDelayed(guard,2000);
         }catch(RuntimeException|LinkageError e){fail("系统无法启动低延迟录屏，请切换兼容模式");}
+    }
+    private boolean mix(byte[] data,int peak){
+        long probe=requestedTest;
+        if(closed || (probe>0 && SystemClock.elapsedRealtime()-probe<700))return false;
+        // Keep quiet passages, but do not send an idle stream of zeroes.
+        if(peak>1)audioTail=12;
+        else if(audioTail>0)audioTail--;
+        else return false;
+        enqueue(new Wire.Packet(Wire.PCM,0,data));return true;
+    }
+    void checkMix(){if(audio && !closed)playback.checkMix();}
+    void retrySound(){if(audio && !closed)playback.retry();}
+    void refresh(){FastCapture c=capture;if(!closed && c!=null)c.refresh(false);}
+    void meter(boolean value){
+        if(closed || !canMeter)return;
+        enqueue(new Wire.Packet(Wire.METER,value?1:0,new byte[0]));
     }
     private final Runnable guard=new Runnable(){public void run(){
         if(closed)return;
@@ -121,10 +122,13 @@ final class Direct {
                 synchronized(queue){if(ack>audioAck && ack<=audioSent){audioAck=ack;queue.notifyAll();}}
             }else if(stamp>0){
                 FastCapture c=capture;
-                if(c!=null && stamp<=now)c.ack(stamp);
+                if(c!=null && stamp<=now)c.ack(stamp,false,now);
             }else if(stamp<0){
                 long us=now+stamp;
-                if(us>0 && us<30000000L){sumUs+=us;samples++;}
+                if(us>=0 && us<30000000L){
+                    FastCapture c=capture;
+                    if(c!=null)c.ack(-stamp,true,now);
+                }
             }else{
                 int n=in.readInt();
                 if(n<2 || n>Wire.MAX_REPORT)throw new IOException("Bad feedback");
@@ -132,12 +136,24 @@ final class Direct {
                 try{
                     JSONObject s=new JSONObject(new String(b,StandardCharsets.UTF_8));
                     lastFeedback=SystemClock.elapsedRealtime();
-                    final int latency=samples>0?(int)((sumUs/samples+500)/1000):-1;
-                    sumUs=samples=0;
+                    FastCapture c=capture;
+                    if(c!=null){
+                        if(s.optBoolean("requestKey"))c.refresh(true);
+                        if(s.optInt("rejectFps")>0)c.reject(s.optInt("rejectHeight"),s.optInt("rejectFps"));
+                    }
+                    if(!"stats".equals(s.optString("type","stats")))continue;
+                    final int latency=takeDelay();
                     ui.post(()->{if(!closed)report(s,latency);});
                 }catch(JSONException e){throw new IOException("Bad feedback");}
             }
         }
+    }
+    synchronized void displayed(long us){
+        if(us>=0 && us<30000000L){sumUs+=us;samples++;}
+    }
+    private synchronized int takeDelay(){
+        int ms=samples>0?(int)((sumUs/samples+500)/1000):-1;
+        sumUs=samples=0;return ms;
     }
     private void report(JSONObject s,int latency){
         long now=SystemClock.elapsedRealtime();
@@ -149,16 +165,25 @@ final class Direct {
         long bypassed=skips-previousSkipped;
         previousIn=in;previousOut=out;previousAt=now;previousSkipped=skips;
         if(latency>=0)sampleMs=latency;
+        double fps=s.optDouble("fps",0);
         String detail=String.format(Locale.CHINA,
-            "%d × %d  ·  上限 %d 帧/秒\n手机采集 %d  ·  编码 %d  ·  解码 %.1f 帧/秒",
-            c.width,c.height,c.fps,read,sent,s.optDouble("fps",0));
+            "%d × %d  ·  目标 %d 帧/秒  ·  %.1f Mbps\n采集 %d  ·  编码 %d  ·  待回执 %d",
+            c.width,c.height,c.targetFps,c.bits/1000000.0,read,sent,c.inFlight);
+        if(s.has("decodedFps"))detail+=String.format(Locale.CHINA,"\n接收 %.1f  ·  解码 %.1f  ·  提交 %.1f",
+            s.optDouble("inputFps",0),s.optDouble("decodedFps",0),fps);
+        else detail+=String.format(Locale.CHINA,"\n投影输出 %.1f 帧/秒",fps);
         detail+=Mirror.refreshRate(s);
-        if(c.virtualHz>0)detail+="\n录屏显示 "+c.virtualHz+" Hz";
-        if(latency>=0)detail+="  ·  回执 "+latency+" ms";
-        detail+="\n本次采样合并 "+bypassed+" 帧";
-        long skipped=missed;
-        boolean audioPressure=audio && skipped-previousMissed>=5;
-        previousMissed=skipped;
+        if(c.virtualHz>0)detail+="  ·  录屏 "+c.virtualHz+" Hz";
+        detail+="\n"+(latency>=0?"回执 "+latency+" ms":"等待新画面回执")+"  ·  合并 "+bypassed+" 帧";
+        long drops=c.codecDrops;
+        if(drops>previousCodecDrops)detail+="  ·  编码跳过 "+(drops-previousCodecDrops);
+        previousCodecDrops=drops;
+        if(c.reopens>0)detail+="  ·  恢复 "+c.reopens+" 次";
+        long skipped=missed,remoteDrops=s.optLong("audioDrops",0);
+        boolean outputLoss=remoteDrops-previousRemoteDrops>=5 && !s.optBoolean("playError");
+        boolean audioPressure=audio && (skipped-previousMissed>=5 || outputLoss) &&
+            (requestedTest==0 || now-requestedTest>=1600);
+        previousMissed=skipped;previousRemoteDrops=remoteDrops;
         if(requestedTest>0 && s.optLong("chime")==requestedTest)confirmedTest=requestedTest;
         if(requestedTest>0 && s.optLong("chimePlayed")==requestedTest)playedTest=requestedTest;
         detail+="\n"+(audio?playback.status(s,true):"静音");
@@ -168,8 +193,27 @@ final class Direct {
                 now-requestedTest>8000?"未收到试音回执":"试音发送中";
             detail+="\n"+note;
         }
-        owner.update("低延迟直连",detail);
-        c.feedback(latency,s.optDouble("decodeMs",0),s.optBoolean("requestKey"));
+        if(canMeter && s.has("meter"))owner.receiverMeter(s.optBoolean("meter"));
+        if(audio)owner.soundNotice(playback.notice(s));
+        owner.sampled("低延迟直连",detail);
+        c.feedback((int)Math.round(s.optDouble("hz",0)),read,sent,(int)Math.round(fps),
+            s.optDouble("decodeMs",0),latency,audioPressure);
+    }
+    void video(Wire.Packet format,Wire.Packet frame){
+        if(format==null){enqueue(frame);return;}
+        synchronized(queue){
+            if(closed)return;
+            // A new encoder starts a fresh reference chain. Unsent frames
+            // from the previous orientation can no longer improve playback.
+            if(frame.key()){
+                for(Iterator<Wire.Packet> i=queue.iterator();i.hasNext();){
+                    int k=i.next().kind;
+                    if(k==Wire.CONFIG || k==Wire.VIDEO || k==Wire.KEY ||
+                       k==Wire.REPEAT_VIDEO || k==Wire.REPEAT_KEY)i.remove();
+                }
+            }
+            enqueue(format);enqueue(frame);
+        }
     }
     void enqueue(Wire.Packet p){
         synchronized(queue){
@@ -256,7 +300,7 @@ final class Direct {
         closed=true;ui.removeCallbacksAndMessages(null);
         if(capture!=null)capture.close();
         if(writer!=null)writer.interrupt();
-        if(sound!=null){sound.interrupt();playback.stopRead();}
+        playback.close();
         synchronized(queue){queue.clear();queue.notifyAll();}
         pairing.close();
     }

@@ -12,19 +12,34 @@ import java.net.InetAddress;
 public final class CastService extends Service {
     static final String STOP="local.n3duo.phone.STOP";
     static final String TEST="local.n3duo.phone.TEST";
+    static final String CHECK="local.n3duo.phone.CHECK",RETRY="local.n3duo.phone.RETRY";
+    static final String REFRESH="local.n3duo.phone.REFRESH",METER="local.n3duo.phone.METER";
     static final String CAST="local.n3duo.phone.CAST";
     static final String VIDEO="local.n3duo.phone.VIDEO";
     private static final String CHANNEL="n3_live";
     private static final int ID=724;
     interface Observer {void changed();}
     static Observer observer;
-    static boolean active, fileMode,testable;
+    static boolean active,fileMode,testable,canMeter,showMeter,directSession;
     static String status="准备连接",detail="";
+    private static String reading="",background="";
+    private static long backgroundAt;
+    // Only senders' closed-format stats reach this path. Connection status,
+    // addresses, pairing codes, media names and exceptions are never copied.
+    static String diagnostics(){
+        if(!active || fileMode || reading.isEmpty())return "";
+        long age=SystemClock.elapsedRealtime()-backgroundAt;
+        String previous=backgroundAt>0 && age>=0 && age<30000 && !background.equals(reading)?
+            "切回前（约 "+(age/1000)+" 秒前）\n"+background+"\n\n":"";
+        return "映页 1.6.1 · "+(directSession?"手机直连":"手机兼容")+"\n"+previous+"当前\n"+reading;
+    }
     private Mirror mirror;
     private Direct direct;
     private Movie movie;
     private MediaProjection projection;
     private boolean registered,finished;
+    private long meterAt,notifiedAt;
+    private String audioNotice="";
     private final BroadcastReceiver screen=new BroadcastReceiver(){
         public void onReceive(Context c,Intent i){
             if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())&&!fileMode)end("屏幕已关闭，整屏投影已停止");
@@ -44,12 +59,26 @@ public final class CastService extends Service {
         Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,CHANNEL):new Notification.Builder(this);
         return b.setSmallIcon(android.R.drawable.ic_menu_view).setColor(0xff258974)
             .setContentTitle(video?"映页 · 正在投视频":"映页 · 正在共享手机屏幕")
-            .setContentText(video?"仅分享指定的视频，可点此查看状态":"整块屏幕对投影端可见，点此查看状态")
+            .setContentText(video?"仅分享指定的视频，可点此查看状态":audioNotice.isEmpty()?
+                "整块屏幕对投影端可见，点此查看状态":audioNotice)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).setVisibility(Notification.VISIBILITY_PRIVATE)
             .addAction(new Notification.Action.Builder(null,"停止投屏",stop).build()).build();
     }
     @Override public int onStartCommand(Intent i,int flags,int id){
         if(i==null || STOP.equals(i.getAction())){end("投屏已停止");return START_NOT_STICKY;}
+        String action=i.getAction();
+        if(CHECK.equals(action) || RETRY.equals(action) || REFRESH.equals(action) || METER.equals(action)){
+            if(!active || finished){stopSelf();return START_NOT_STICKY;}
+            if(CHECK.equals(action) && testable){
+                if(direct!=null)direct.checkMix();else if(mirror!=null)mirror.checkMix();
+            }else if(RETRY.equals(action) && testable){
+                if(direct!=null)direct.retrySound();else if(mirror!=null)mirror.retrySound();
+            }else if(REFRESH.equals(action) && direct!=null)direct.refresh();
+            else if(METER.equals(action) && canMeter && direct!=null){
+                meterAt=SystemClock.elapsedRealtime();showMeter=i.getBooleanExtra("enabled",false);direct.meter(showMeter);
+            }
+            return START_NOT_STICKY;
+        }
         if(TEST.equals(i.getAction())){
             if(testable && direct!=null)direct.test();
             else if(testable && mirror!=null)mirror.test();
@@ -83,6 +112,7 @@ public final class CastService extends Service {
                 boolean audio=i.getBooleanExtra("audio",false);
                 String code=i.getStringExtra("code");
                 if(quality.direct){
+                    directSession=true;
                     direct=new Direct(this,lan,target,code,quality,audio,projection);
                     direct.start();
                 }else compatible(lan,target,code,quality,audio);
@@ -97,10 +127,32 @@ public final class CastService extends Service {
     void compatible(Lan lan,InetAddress target,String code,Quality q,boolean audio){
         if(finished)return;
         if(direct!=null){direct.close();direct=null;}
+        directSession=canMeter=showMeter=false;
         try{
             mirror=new Mirror(this,lan,target,code,q,audio);
             mirror.start(projection);
         }catch(RuntimeException|LinkageError e){end("无法启动兼容模式，请重新授权再试");}
+    }
+    void receiverMeter(boolean on){
+        if(canMeter && (meterAt==0 || SystemClock.elapsedRealtime()-meterAt>1600))showMeter=on;
+    }
+    // The active player can pause as soon as the user returns to this app.
+    // Show only a short routing result, never media names, addresses or codes.
+    void soundNotice(String text){
+        if(finished || !active || fileMode || !testable || text.equals(audioNotice))return;
+        long now=SystemClock.elapsedRealtime();
+        if(notifiedAt!=0 && now-notifiedAt<2500)return;
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+            !=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
+        audioNotice=text;notifiedAt=now;
+        try{getSystemService(NotificationManager.class).notify(ID,notification(false));}
+        catch(RuntimeException ignored){}
+    }
+    void sampled(String heading,String desc){
+        if(finished || !active || fileMode)return;
+        reading=desc;
+        if(observer==null){backgroundAt=SystemClock.elapsedRealtime();background=reading;}
+        update(heading,desc);
     }
     void update(String heading,String desc){
         if(finished)return;
@@ -116,7 +168,8 @@ public final class CastService extends Service {
         if(mirror!=null)try{mirror.close();}catch(RuntimeException e){Log.w("N3Phone","Release",e);}
         if(projection!=null)try{projection.stop();}catch(RuntimeException ignored){}
         projection=null;mirror=null;
-        active=false;testable=false;status=reason;detail="";
+        active=testable=canMeter=showMeter=directSession=false;status=reason;detail="";
+        background=reading="";backgroundAt=0;
         if(observer!=null)observer.changed();
         stopForeground(true);stopSelf();
     }

@@ -1,6 +1,6 @@
 package local.n3duo.phone;
 
-/** One short, opt-in chime, mixed into the outgoing PCM only. */
+/** Two short opt-in tones for the independent output and playback-mix checks. */
 final class PlaybackTone {
     private int position=-1;
     void start(){position=0;}
