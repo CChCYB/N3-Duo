@@ -3,7 +3,7 @@ body{margin:0;background:#081722;color:#f0fbff;font-family:"Segoe UI","Microsoft
 main{max-width:2200px;margin:auto;padding:5vh 6vw}
 header,footer,b{display:flex;align-items:center;gap:1vw}
 header,footer{justify-content:space-between}
-header{height:7vh}b{font-size:clamp(18px,2.1vw,40px)}
+header{height:7vh;justify-content:flex-start;gap:3vw}b{font-size:clamp(18px,2.1vw,40px)}
 img{width:clamp(28px,3.1vw,66px);height:auto}
 small,footer{font-size:clamp(13px,1.2vw,29px);color:#90aebd;font-weight:500;letter-spacing:.08em}
 button{border:1px solid #416072;background:#142e3e;color:#c7dcec;padding:1.1vh 1.2vw;border-radius:100px;cursor:pointer;font-size:clamp(13px,1vw,22px)}
@@ -13,10 +13,14 @@ p{font-size:clamp(14px,1.5vw,37px);margin:0;color:#bad1dc}
 h1{font-size:clamp(52px,11.5vh,195px);line-height:1;margin:1.6vh 0 2.4vh;color:#79f3ce;font-variant-numeric:tabular-nums}
 em{font-size:clamp(19px,2vw,44px);font-style:normal;font-weight:500}
 .guide{font-size:clamp(13px,1.35vw,30px)}
-.tracks{background:repeating-linear-gradient(90deg,transparent 0 calc(5% - 1px),#243947 calc(5% - 1px) 5%),repeating-linear-gradient(0deg,#243947 0 1px,transparent 1px 10vh);overflow:hidden;border-top:1px solid #243947}
-.tracks div{height:10vh;display:flex;align-items:center}
-.tracks div:before{content:'';display:block;background:#79f3ce;box-shadow:0 0 40px #79f3ce25;width:4.6%;height:65%;border-radius:.5vw}
-.tracks div:nth-child(2):before{background:#84afff}
-.tracks div:nth-child(3):before{background:#ffc17c}
-.tracks div{will-change:transform}
+.lane{display:grid;grid-template-columns:clamp(70px,9vw,200px) 1fr;align-items:center;color:#ffbf7a}
+.lane:nth-child(2){color:#84afff}
+.lane:last-child{color:#79f3ce}
+.lane span{font-size:clamp(13px,1.55vw,33px);font-weight:600}
+.path{overflow:hidden;border-top:1px solid #243947;background:repeating-linear-gradient(90deg,transparent 0 calc(5% - 1px),#243947 calc(5% - 1px) 5%)}
+.lane:last-child .path{border-bottom:1px solid #243947}
+.path i{height:10vh;display:flex;align-items:center;will-change:transform}
+.path i:before{content:'';display:block;background:currentColor;box-shadow:0 0 36px #79f3ce20;width:4.6%;height:65%;border-radius:.5vw}
 footer{margin-top:3.5vh}#counter{font-variant-numeric:tabular-nums;font-weight:600;color:white}
+@media(max-width:540px){main{padding:4vh 4vw}header{gap:6vw}small{display:none}.guide{line-height:1.65}footer{letter-spacing:0}}
+@media(max-height:450px){section{margin:4vh 0}h1{font-size:10vh}button{font-size:12px}footer{margin-top:2vh}}

@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
-<title>映页 · N3 网页投屏</title>
+<title>映页 · N3 电脑投屏</title>
+<script defer src="capture.js"></script>
+<script defer src="pace.js"></script>
 <script defer src="app.js"></script>
 <script defer src="qrcode.js"></script>
 <script defer src="phone.js"></script>
@@ -13,7 +15,7 @@
 <body>
 <header>
   <div class="brand"><img alt="" src="icon.png" width="38">映页 <span>N3 DUO</span></div>
-  <div class="tools"><span id="status"><i></i><b>等待配对</b></span><button id="phoneOpen" class="text">手机安装</button><a class="text" href="test.html" target="_blank" rel="noopener">测试画面</a><button id="guide" class="text">使用帮助</button></div>
+  <div class="tools"><span id="status"><i></i><b>等待配对</b></span><button id="phoneOpen" class="text">设备安装</button><a class="text" href="test.html" target="_blank" rel="noopener">测试画面</a><button id="guide" class="text">使用帮助</button></div>
 </header>
 <main>
   <section class="box setup">
@@ -26,25 +28,60 @@
     <div class="settings">
       <div><label for="mode">目标画质</label>
       <select id="mode">
+        <option value="hdBoost">1080p 优先 · 最高 240 帧</option>
+        <option value="boost">高帧优先 · 可降 720p</option>
+        <optgroup label="互动直连 · 点击与滚动">
+          <option value="desk">互动 1080p · 60 帧</option>
+          <option value="desk90">互动 1080p · 90 帧</option>
+          <option value="desk120">互动 1080p · 120 帧</option>
+          <option value="desk240">互动 1080p · 240 帧试播</option>
+          <option value="desk720h">互动 720p · 120 帧</option>
+          <option value="desk720x">互动 720p · 240 帧</option>
+          <option value="desk720">互动 720p · 60 帧</option>
+          <option value="desk4">互动 4K · 30 帧</option>
+          <option value="desk4f">互动 4K · 60 帧</option>
+        </optgroup>
+        <optgroup label="普通直连 · 4K 与高刷">
+        <option value="rtcHd">普通 · 1080p 优先</option>
+        <option value="rtcBoost">普通 · 高帧优先</option>
         <option value="2160f">4K · 60 帧</option>
         <option value="2160">4K · 30 帧</option>
         <option value="1080x">1080p · 240 帧</option>
         <option value="1080h">1080p · 120 帧</option>
+        <option value="1080n">1080p · 90 帧</option>
+        <option value="720x">720p · 240 帧</option>
+        <option value="720h">720p · 120 帧</option>
         <option value="1080f">1080p · 60 帧</option>
         <option value="1080">1080p · 30 帧</option>
+        <option value="720f">720p · 60 帧</option>
         <option value="720">720p · 30 帧</option>
+        </optgroup>
       </select></div>
-      <div><label for="codec">视频编码</label>
+      <div><label id="codecLabel" for="strategy">视频编码</label>
+      <select id="strategy" aria-label="互动编码方式">
+        <option value="auto">自动选择</option>
+        <option value="cpu">优先 CPU</option>
+        <option value="gpu">优先显卡</option>
+      </select>
+      <div id="codecInfo" hidden>硬件 H.264</div>
       <select id="codec">
         <option value="auto">自动 · 优先 H.264</option>
         <option value="vp8">兼容 · VP8</option>
         <option value="vp9">高清 · VP9</option>
       </select></div>
     </div>
-    <label class="switch"><input type="checkbox" id="sound" checked><span></span>共享标签页声音</label>
-    <button class="primary" id="start"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8V5a1 1 0 011-1h16a1 1 0 011 1v14a1 1 0 01-1 1h-4M3 12a8 8 0 018 8M3 16a4 4 0 014 4M3 20h.1"/></svg>选择标签页并投屏</button>
-    <button class="primary danger" id="stop" hidden>停止投屏</button>
-    <p class="hint" id="message" role="status" aria-live="polite">只共享选中的网页。切换到其他窗口可以继续工作。</p>
+    <fieldset class="scope" id="scope">
+      <legend>投屏范围</legend>
+      <div class="choices"></div>
+      <p id="scopeTip"></p>
+    </fieldset>
+    <label class="switch"><input type="checkbox" id="sound" checked><span></span><b class="soundLabel">共享标签页声音</b></label>
+    <button class="primary" id="start"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8V5a1 1 0 011-1h16a1 1 0 011 1v14a1 1 0 01-1 1h-4M3 12a8 8 0 018 8M3 16a4 4 0 014 4M3 20h.1"/></svg><span id="startLabel">选择标签页并投屏</span></button>
+    <div class="actions">
+      <button class="primary" id="switchSource" hidden>更换画面</button>
+      <button class="primary danger" id="stop" hidden>停止投屏</button>
+    </div>
+    <p class="hint" id="message" role="status" aria-live="polite">投屏中可更换画面或画质，无需重新配对。</p>
   </section>
   <section class="right">
     <div class="preview">
@@ -60,37 +97,77 @@
           <g fill="#7cf4d1"><circle cx="21" cy="44" r="1.5"/><circle cx="27" cy="44" r="1.5"/><circle cx="33" cy="44" r="1.5"/><path d="M51 66a1 1 0 011.5-.9l15 9a1 1 0 010 1.8l-15 9A1 1 0 0151 84Z"/></g>
           <path d="M106 60h18a12 12 0 0012-12V33m-9 8 9-9 9 9" stroke="#7cf4d1" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
         </svg>
-        <strong>网页预览</strong><span>选好标签页后，画面会出现在这里</span>
+        <strong id="previewTitle">单个标签页</strong><span id="previewHint">选好页面后，画面会出现在这里</span>
+      </div>
+      <div class="empty" id="screenInfo" hidden>
+        <svg width="94" height="72" viewBox="0 0 94 72" aria-hidden="true" fill="none" stroke="#7cf4d1" stroke-width="3" stroke-linecap="round">
+          <rect x="5" y="4" width="84" height="52" rx="6"/><path d="M33 67h28M47 57v9M16 45h8m-8-8v8M78 15h-8m8 8v-8"/>
+        </svg>
+        <strong>正在共享整个屏幕</strong><span>已隐藏预览，避免画面重复。可最小化控制窗。</span>
       </div>
       <video id="preview" autoplay muted playsinline hidden></video>
       <div id="source" hidden></div>
     </div>
     <div class="box report">
-      <div class="row"><h2>实时状态</h2><span id="audio">尚未共享</span></div>
+      <div class="row"><h2>实时状态</h2><button id="refresh" class="text" hidden>刷新画面</button><span id="audio">尚未共享</span></div>
       <dl>
         <div><dt>电脑发送</dt><dd id="sender">—</dd><small id="sendDetail">实际分辨率与帧率</small></div>
         <div><dt>投影解码</dt><dd id="receiver">—</dd><small id="recvDetail">由接收端回传</small></div>
         <div><dt>网络码率</dt><dd id="bitrate">—</dd><small id="netDetail">传输速率与延迟</small></div>
       </dl>
-      <p id="display" hidden></p>
+      <div id="rateRow" hidden>
+        <p id="display">等待投影刷新率…</p>
+        <label id="meterControl" class="switch"><input type="checkbox" id="showRate" disabled><span></span><b id="meterText">在投影上显示刷新率</b></label>
+      </div>
       <p id="note">画质会随设备性能和网络调整，请以实测数据为准。</p>
-      <details id="more" hidden><summary>查看诊断详情</summary><pre id="details"></pre></details>
+      <button class="text" id="tryHigh" type="button" hidden>试播 1080p · 240 帧，失败自动回退</button>
+      <label id="adaptControl" class="switch" hidden><input type="checkbox" id="adaptive"><span></span>持续卡顿时自动降低分辨率，稳定后恢复</label>
+      <details id="more" hidden>
+        <summary>查看诊断详情</summary>
+        <pre id="details"></pre>
+        <button id="copyDetails" class="text">复制诊断数据</button>
+        <span id="copyState" role="status"></span>
+      </details>
     </div>
   </section>
 </main>
+<dialog id="replace" aria-labelledby="replaceTitle">
+  <div class="row"><h2 id="replaceTitle">更换画面</h2><button id="closeReplace" aria-label="取消更换">×</button></div>
+  <p id="replaceNote">选择期间原画面继续投放，取消后保持原样。</p>
+  <fieldset class="scope" id="nextScope">
+      <legend>投屏范围</legend>
+      <div class="choices"></div>
+      <p id="nextScopeTip"></p>
+    </fieldset>
+    <label class="switch"><input type="checkbox" id="nextSound" checked><span></span><b class="soundLabel">共享标签页声音</b></label>
+  <button class="primary" id="pickNext">选择新画面</button>
+</dialog>
 <dialog id="help">
-  <div class="row"><h2>怎么投一个网页？</h2><button id="close" aria-label="关闭">×</button></div>
+  <div class="row"><h2>选择要投的画面</h2><button id="close" aria-label="关闭">×</button></div>
   <ol>
     <li>在 N3 上安装并打开 <b>N3Receiver.apk</b>。保持电脑和投影仪接在同一个家庭网络。</li>
     <li>核对投影上的 IP 地址，再输入 8 位配对码。按遥控器“确定”可以刷新。</li>
-    <li>先在当前浏览器中打开想投的网页。点击“选择标签页并投屏”，在“标签页”中选择它，需要声音时勾选“同时分享标签页音频”。</li>
-    <li>可以最小化控制窗，或在电脑上切换其他网页。请保持原标签页和控制窗打开。关闭控制窗或点击“停止共享”会结束投屏。</li>
+    <li>互动高刷档可在投屏前或投屏中指定 CPU 或显卡，也可保留自动选择。电脑资源紧张可试「优先显卡」。在「实时状态」核对画面来源、电脑发送和投影解码速度。窗口尺寸不匹配时会按原比例显示。</li>
+    <li>默认<b>1080p 优先</b>，按投影显示和解码能力匹配最高 240 帧，自动降帧时保留 1080p 档。「高帧优先」允许降至 720p。互动 4K 需接收端 1.4 以上及相应硬解。更换直连类型前请先停止投屏。</li>
+    <li><b>标签页</b> 只投控制窗所在浏览器中的一个页面。切到其他标签页或应用可以继续工作。</li>
+    <li><b>应用窗口</b> 可选其他浏览器、文档或软件。把要投的网页放在单独一个窗口，切换该窗口里的标签页，投影会跟着变化。避免最小化被投窗口。</li>
+    <li><b>整个屏幕</b> 跟随所选显示器上的操作，聊天、弹窗和通知也会出现。整屏预览自动隐藏。</li>
+    <li>在浏览器弹窗中选相同范围。要传声音，请同时勾选音频。窗口音频视系统和浏览器支持情况而定，系统声音可能包含其他程序。</li>
+    <li>点「更换画面」可重新选取，取消会保留原画面。保持控制窗打开，点「停止投屏」结束共享。</li>
   </ol>
-  <p>播放时可以直接切换画质。4K 的目标是 3840 × 2160。1080p 高刷档的目标是 1920 × 1080，可请求 120 或 240 帧。屏幕刷新率与网页实际帧率分别显示，网页内容、浏览器、解码性能及系统显示模式都会影响结果。</p>
-  <p>按遥控器“确定”查看接收数据，按“返回”停止。若动态视频卡顿，先试 4K · 30 帧或 1080p · 60 帧。静止网页帧率较低很正常。</p>
+  <p>受保护的视频或隐私窗口可能黑屏。投演示文稿时若放映会新开窗口，请选放映窗口或整个屏幕。</p>
+  <p>同一类直连可在播放时切换画质。若画面停住，保持共享窗口展开，再点「刷新画面」。4K 的目标是 3840 × 2160。高刷目标最高 240 帧/秒。诊断里的编码参考值供浏览器控制码率，实际帧率见「电脑发送」和「投影解码」。屏幕刷新率与实测帧率分别显示，画面内容、浏览器、解码性能及系统显示模式都会影响结果。</p>
+  <p>配对后在「实时状态」打开「在投影上显示刷新率」，或按遥控器 ↑ 切换。接收端 1.6 的互动直连分别显示屏幕 Hz 和每秒接收、解码、提交的画面数。提交不含投影仪后续处理和插帧。断开后自动关闭。</p>
+  <p>按遥控器“确定”查看接收数据，按“返回”停止。若动态视频卡顿，先试 4K · 30 帧或 1080p · 60 帧。静止画面帧率较低很正常。</p>
 </dialog>
 <dialog id="phoneDialog">
- <div class="row"><h2>安装安卓手机端</h2><button id="phoneClose" aria-label="关闭手机安装">×</button></div>
+ <div class="row"><h2>设备安装</h2><button id="phoneClose" aria-label="关闭设备安装">×</button></div>
+ <section id="receiverSetup">
+  <h3>投影仪 · 映页 1.6</h3>
+  <p>新版可按投影显示模式和解码能力匹配高帧率。保存后可用 U 盘或共享文件夹在 N3 上覆盖安装。</p>
+  <a id="receiverDownload" href="N3Receiver.apk" download="N3Receiver.apk">保存投影端 N3Receiver.apk</a>
+ </section>
+ <h3>安卓手机 · 映页 1.2.1</h3>
  <p>把手机连到同一个家庭网络。生成后，电脑会临时分享 <b>N3Phone.apk</b>，仅第一台下载的设备可获取。请在信任的局域网使用。</p>
  <div id="phoneQR" hidden>
   <canvas id="phoneCanvas" aria-label="手机安装包下载二维码"></canvas>

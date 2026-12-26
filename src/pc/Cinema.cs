@@ -129,7 +129,7 @@ namespace N3Duo {
             public long Pulse=DateTime.UtcNow.Ticks;
             public VideoSession(Renderer r,string mode,string path){
                 Renderer=r;Mode=mode;file=path;Live=mode=="live";
-                if(mode=="sample"){demo=Asset("motion.mp4");fileSize=demo.Length;}
+                if(mode=="sample"||mode=="detail"){demo=Asset(mode=="sample"?"motion.mp4":"detail.mp4");fileSize=demo.Length;}
                 if(mode=="file")using(var src=File.OpenRead(file)){
                     fileSize=src.Length;byte[] intro=new byte[12];
                     if(src.Read(intro,0,12)!=12 || Encoding.ASCII.GetString(intro,4,4)!="ftyp")throw new DisplayError("请选择本机可读的标准 MP4 视频。");
@@ -281,6 +281,11 @@ namespace N3Duo {
         static string choiceToken,choicePath;
         static string ChooseMovie(){
             string path="";
+#if LOCAL_TEST
+            // The isolated test build never opens a picker or reads a desktop file.
+            path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"fixture.mp4");
+            if(!File.Exists(path))return Failure("本机测试片未准备好。");
+#else
             var thread=new Thread(()=>{
                 try{
                     using(var dlg=new OpenFileDialog{Title="选择要投放到 N3 的本地 MP4",Filter="MP4 视频|*.mp4",CheckFileExists=true,RestoreDirectory=true,Multiselect=false}){
@@ -290,10 +295,12 @@ namespace N3Duo {
             });
             thread.SetApartmentState(ApartmentState.STA);thread.Start();thread.Join();
             if(path=="")return Failure("未选择视频。");
+#endif
             if(!path.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase) || new Uri(path).IsUnc)return Failure("请选择电脑本地 MP4 文件。");
+            var track=Mp4Info.Describe(path);
             lock(videoLock){
                 choicePath=path;choiceToken=Guid.NewGuid().ToString("N");
-                return Json(new{ok=true,token=choiceToken,title=Path.GetFileName(path)});
+                return Json(new{ok=true,token=choiceToken,title=Path.GetFileName(path),track=track});
             }
         }
         static string VideoCommand(string route,byte[] raw){
@@ -307,7 +314,7 @@ namespace N3Duo {
                 if(route=="video-begin"){
                     var data=Parse(Utf8.GetString(raw));
                     string mode=Field(data,"mode"),path=null;
-                    if(mode!="live"&&mode!="file"&&mode!="sample")return Failure("播放类型无效。");
+                    if(mode!="live"&&mode!="file"&&mode!="sample"&&mode!="detail")return Failure("播放类型无效。");
                     Renderer device;
                     lock(videoLock){
                         device=selected;

@@ -131,12 +131,20 @@ final class Pairing implements Closeable {
                             send(out,"pin",""); continue;
                         }
                         boolean direct=login.optInt("fast")==1;
+                        boolean speed=direct && login.optInt("stream")==2 && login.optInt("speed")==1;
                         if(direct){
-                            out.write("{\"status\":\"ok\",\"fast\":1}\n".getBytes(StandardCharsets.UTF_8));out.flush();
+                            JSONObject reply=new JSONObject().put("status","ok").put("fast",1);
+                            if(login.optInt("stream")==2)reply.put("uhd",AvcOutput.maxUhdRate());
+                            if(speed){
+                                reply.put("rate1080",AvcOutput.maxRate(1080)).put("rate720",AvcOutput.maxRate(720));
+                                reply.put("meter",1).put("tagged",1);
+                                ScreenMode.capabilities(context,reply);
+                            }
+                            out.write((reply.toString()+"\n").getBytes(StandardCharsets.UTF_8));out.flush();
                         }else send(out,"ok","");
                         JSONObject request=read(in);
                         if(direct && request.optInt("fast")==1){
-                            DirectReceiver incoming=new DirectReceiver(view,s,request);
+                            DirectReceiver incoming=new DirectReceiver(view,s,request,speed);
                             busy=true;
                             view.direct(this,incoming);
                             try{

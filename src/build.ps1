@@ -3,12 +3,14 @@ param(
     [string]$Tools=(Join-Path $PSScriptRoot '..\.n3duo-build'),
     [ValidateSet('all','android','phone','pc')][string]$Target='all',
     [switch]$TestBuild,
+    [string]$TestOutput='',
     [string]$Compiler='csc.exe'
 )
 $ErrorActionPreference='Stop'
 $Tools=(Resolve-Path -LiteralPath $Tools).Path
 $work=Join-Path $Tools ('build-'+[Guid]::NewGuid().ToString('N'))
-$dest=if($TestBuild) { Join-Path $Tools 'testout' } else { Split-Path $PSScriptRoot -Parent }
+if($TestOutput -and !$TestBuild) {throw 'TestOutput is only for isolated test builds'}
+$dest=if($TestOutput){$TestOutput}elseif($TestBuild){ Join-Path $Tools 'testout' }else{ Split-Path $PSScriptRoot -Parent }
 New-Item -Path $work,$dest -ItemType Directory -Force | Out-Null
 function Invoke-BuildTool {
     $File=$args[0]
@@ -73,7 +75,7 @@ if($Target -ne 'pc') {
     Get-FileHash "$dest\$filename" -Algorithm SHA256
 }
 if($Target -eq 'all') {
-    & "$PSScriptRoot\build.ps1" -Target phone -Tools $Tools -TestBuild:$TestBuild
+    & "$PSScriptRoot\build.ps1" -Target phone -Tools $Tools -TestBuild:$TestBuild -TestOutput $TestOutput
 }
 if($Target -in 'all','pc') {
     if($Compiler -eq 'csc.exe'){
@@ -86,16 +88,23 @@ if($Target -in 'all','pc') {
     $flags=@('/nologo','/target:winexe','/platform:anycpu','/optimize+','/deterministic+','/utf8output',
       '/codepage:65001','/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll','/r:System.Xml.dll',"/win32icon:$work\app.ico","/out:$work\N3Cast.exe")
     if($TestBuild){$flags+='/define:LOCAL_TEST'}
-    foreach($item in 'index.html','app.js','style.css','test.html','test.css','test.js','cinema.html','cinema.js','encode.js','ts.js','phone.js','qrcode.js') {$flags+="/resource:$PSScriptRoot\web\$item,$item"}
+    foreach($item in 'index.html','pace.js','interactive.js','capture.js','app.js','style.css','test.html','test.css','test.js','cinema.html','cinema.js','encode.js','ts.js','phone.js','qrcode.js') {$flags+="/resource:$PSScriptRoot\web\$item,$item"}
     if(!(Test-Path -LiteralPath "$dest\N3Phone.apk")) {
-        & "$PSScriptRoot\build.ps1" -Target phone -Tools $Tools -TestBuild:$TestBuild
+        & "$PSScriptRoot\build.ps1" -Target phone -Tools $Tools -TestBuild:$TestBuild -TestOutput $TestOutput
+    }
+    if(!(Test-Path -LiteralPath "$dest\N3Receiver.apk")){
+        & "$PSScriptRoot\build.ps1" -Target android -Tools $Tools -TestBuild:$TestBuild -TestOutput $TestOutput
     }
     $flags+="/resource:$dest\N3Phone.apk,N3Phone.apk"
+    $flags+="/resource:$dest\N3Receiver.apk,N3Receiver.apk"
     $flags+="/resource:$PSScriptRoot\NOTICE.txt,NOTICE.txt"
     $flags+="/resource:$PSScriptRoot\motion-4k24.mp4,motion.mp4"
+    $flags+="/resource:$PSScriptRoot\detail-4k24.mp4,detail.mp4"
     $flags+="/resource:$work\res\drawable-nodpi\icon.png,icon.png"
     $flags+="$PSScriptRoot\pc\Program.cs"
+    $flags+="$PSScriptRoot\pc\Interactive.cs"
     $flags+="$PSScriptRoot\pc\Cinema.cs"
+    $flags+="$PSScriptRoot\pc\Mp4Info.cs"
     $flags+="$PSScriptRoot\pc\Installer.cs"
     Invoke-BuildTool $Compiler @flags
     Copy-Item "$work\N3Cast.exe" "$dest\N3Cast.exe" -Force

@@ -9,11 +9,15 @@
 <main>
   <header><b><img src="icon.png" width="40" height="40" alt=""> 映页 <small>N3 DUO</small></b><button id="sound">播放一声测试音</button></header>
   <section>
-    <p>网页绘制频率</p><h1><span id="rate">—</span> <em>帧/秒</em></h1>
-    <p class="guide">在电脑控制窗选择此标签页。实际投影帧率请按遥控器“确定”查看。</p>
+    <p>电脑网页绘制速度</p><h1><span id="rate">—</span> <em>帧/秒</em></h1>
+    <p class="guide">选择这个标签页投屏。按遥控器 ↑ 查看投影刷新率和解码帧率。</p>
   </section>
-  <div class="tracks" aria-hidden="true"><div></div><div></div><div></div></div>
-  <footer><span>观察移动色块是否连贯</span><span id="counter">000000</span></footer>
+  <div class="tracks" aria-label="相同速度，不同更新频率">
+    <div class="lane"><span>30 帧</span><div class="path"><i></i></div></div>
+    <div class="lane"><span>60 帧</span><div class="path"><i></i></div></div>
+    <div class="lane"><span>网页原速</span><div class="path"><i></i></div></div>
+  </div>
+  <footer><span>三行同速移动，比较运动是否连贯</span><span id="counter">000000</span></footer>
 </main>
 </body>
 </html>

@@ -4,7 +4,7 @@
   let timer,session=0,open=false;
   const dlg=el('phoneDialog');
   function clear(){
-    clearInterval(timer);el('phoneQR').hidden=true;el('phoneStart').hidden=false;el('phoneStop').hidden=true;
+    clearInterval(timer);el('receiverSetup').hidden=false;el('phoneQR').hidden=true;el('phoneStart').hidden=false;el('phoneStop').hidden=true;
     el('phoneURL').textContent='';el('phoneHash').textContent='';el('phoneCanvas').width=1;
   }
   function close(){
@@ -33,7 +33,7 @@
       for(let row=0;row<n;row++)for(let col=0;col<n;col++)
         if(qr.isDark(row,col))ctx.fillRect((col+4)*size,(row+4)*size,size,size);
       el('phoneURL').textContent=info.url;el('phoneHash').textContent=info.hash;
-      el('phoneQR').hidden=false;btn.hidden=true;el('phoneStop').hidden=false;
+      el('receiverSetup').hidden=true;el('phoneQR').hidden=false;btn.hidden=true;el('phoneStop').hidden=false;
       const until=Date.now()+300000;
       const update=()=>{
         const seconds=Math.ceil((until-Date.now())/1000);

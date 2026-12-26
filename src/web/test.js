@@ -1,5 +1,5 @@
 'use strict';
-const bars=[...document.querySelectorAll('.tracks div')];
+const bars=[...document.querySelectorAll('.path i')];
 const meter=document.querySelector('#rate'),counter=document.querySelector('#counter');
 let previous=0,n=0,total=0;
 function update(time){
@@ -12,7 +12,11 @@ function update(time){
   ++n;++total;
   counter.textContent=String(total).padStart(6,'0');
   for(let j=0;j<bars.length;j++){
-    const t=(time/(2300/(j+1)))%2;
+    // Only the sampling interval changes. Every bar follows the same
+    // triangle wave, even when the page is captured in a background tab.
+    const fps=[30,60,0][j];
+    const sample=fps?Math.floor(time*fps/1000)*1000/fps:time;
+    const t=(sample/1350)%2;
     const x=95.35*(1-Math.abs(1-t));
     bars[j].style.transform='translate3d('+x+'%,0,0)';
   }

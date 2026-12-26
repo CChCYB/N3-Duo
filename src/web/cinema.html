@@ -6,6 +6,7 @@
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 <title>映页 · 系统投视频</title>
+<script defer src="capture.js"></script>
 <script defer src="cinema.js"></script>
 </head>
 <body class="movie">
@@ -21,12 +22,14 @@
   <div class="device" id="device">正在查找电脑登记的 N3…</div>
   <label for="kind">投放内容</label>
   <select id="kind">
-    <option value="live">Chrome 标签页 · 实时视频</option>
+    <option value="live">实时画面 · 标签页 / 窗口 / 屏幕</option>
     <option value="file">电脑上的 MP4 · 原片</option>
+    <option value="detail">清晰度对照 · 4K 与 1080p 放大</option>
     <option value="sample">运动补偿对照 · 4K 24 帧</option>
   </select>
   <div id="liveOptions">
-   <label for="quality">视频规格</label>
+   <div class="settings">
+    <div><label for="quality">视频规格</label>
    <select id="quality">
     <option value="2160-30">4K · 30 帧　通用</option>
     <option value="2160-24">4K · 24 帧　电影</option>
@@ -34,14 +37,28 @@
     <option value="2160-60">4K · 60 帧　高负载</option>
     <option value="1080-60">1080p · 60 帧　动态</option>
     <option value="1080-30">1080p · 30 帧　省带宽</option>
-   </select>
-   <label class="switch"><input id="sound" type="checkbox" checked><span></span>共享标签页声音</label>
+   </select></div>
+    <div><label for="buffer">直播缓冲</label>
+      <select id="buffer">
+        <option value="short">短 · 约 1.5 秒</option>
+        <option value="safe">标准 · 3 秒</option>
+      </select>
+    </div>
+   </div>
+   <label class="switch" id="qualityRow"><input type="checkbox" id="fine" checked><span></span><b id="fineText">4K 高码率 · 32 Mbps</b></label>
+   <fieldset class="scope" id="scope">
+      <legend>投屏范围</legend>
+      <div class="choices"></div>
+      <p id="scopeTip"></p>
+    </fieldset>
+    <label class="switch"><input type="checkbox" id="sound" checked><span></span><b class="soundLabel">共享标签页声音</b></label>
   </div>
   <div id="fileOptions" hidden><button class="text" id="choose">选择本机 MP4</button><span id="fileName"></span></div>
+  <p id="detailNote" hidden>16 秒无声对照。看 1 到 2 像素细线、小字和圆心。画面中途会左右互换，建议在投影上比较。</p>
   <p id="sampleNote" hidden>24 秒无声片段。播放时切换 N3 的运动补偿，比较圆球和刻线横移的连贯度。</p>
   <button id="start" class="primary" disabled>选择标签页并投屏</button>
   <button id="stop" class="primary danger" hidden>停止投屏</button>
-  <p class="hint" id="message" role="status" aria-live="polite">网页模式使用 HLS 缓冲，预计有几秒延迟。只在可信的家庭局域网使用。</p>
+  <p class="hint" id="message" role="status" aria-live="polite">实时画面使用 HLS 缓冲，预计有几秒延迟。只在可信的家庭局域网使用。</p>
  </section>
  <section class="right">
   <div class="preview">
@@ -55,7 +72,13 @@
     </svg>
     <strong id="title">系统投视频</strong><span id="caption">选好内容后，N3 将从电脑读取视频</span>
    </div>
-   <video id="preview" autoplay muted playsinline hidden></video>
+   <div class="empty" id="screenInfo" hidden>
+        <svg width="94" height="72" viewBox="0 0 94 72" aria-hidden="true" fill="none" stroke="#7cf4d1" stroke-width="3" stroke-linecap="round">
+          <rect x="5" y="4" width="84" height="52" rx="6"/><path d="M33 67h28M47 57v9M16 45h8m-8-8v8M78 15h-8m8 8v-8"/>
+        </svg>
+        <strong>正在共享整个屏幕</strong><span>已隐藏预览，避免画面重复。可最小化控制窗。</span>
+      </div>
+      <video id="preview" autoplay muted playsinline hidden></video>
    <div id="source" hidden></div>
   </div>
   <div class="box report">
@@ -66,7 +89,7 @@
     <div><dt>播放器</dt><dd id="player">—</dd><small id="playerInfo">DLNA</small></div>
    </dl>
    <p id="note">系统播放器可以使用自己的画面设置。是否启用运动补偿需在 N3 上核实，电脑无法读取补偿状态。</p>
-   <details id="more" hidden><summary>查看编码详情</summary><pre id="details"></pre></details>
+   <details id="more" hidden><summary>查看视频详情</summary><pre id="details"></pre></details>
   </div>
  </section>
 </main>
@@ -74,9 +97,12 @@
  <div class="row"><h2>系统投视频</h2><button id="close" aria-label="关闭">×</button></div>
  <ol>
   <li>确认下方的设备名和地址对应这台 N3。开始后会切换投影内容。</li>
-  <li>看电影时可优先选择本地 MP4，画面和声音原样发送。投网页时只选目标 Chrome 标签页，勾选分享音频。</li>
-  <li>想验证运动补偿，先播放内置的 4K 24 帧对照片，在投影画面设置中对比开关效果。随后用同一设置试网页模式。</li>
-  <li>网页模式按秒发送独立的 HLS 视频片段，有缓冲延迟。低延迟操作可以返回直连。视频解码和插帧结果取决于投影仪的播放器。</li>
+  <li>看电影时可优先选择本地 MP4，画面和声音原样发送。投实时画面时，在浏览器里选择与投屏范围相符的目标，按需勾选音频。</li>
+  <li>单个标签页适合后台播放。应用窗口会跟随窗口内切页，避免最小化被投窗口。整个屏幕包含通知及其他应用，系统声音也可能来自其他程序。受保护的画面可能黑屏。</li>
+  <li>4K 本地电影请选「电脑上的 MP4 · 原片」。选好后可看到视频轨的编码尺寸和平均帧率。投窗口时若采集不足 4K，升到 4K 输出也无法恢复源细节。</li>
+  <li>「清晰度对照」比较原生 4K 和先缩至 1080p 再放大的细节。投实时 4K 时可关闭高码率，降低网络负载。</li>
+  <li>想验证运动补偿，先播放内置的 4K 24 帧对照片，在投影画面设置中对比开关效果。随后用同一设置试实时画面。</li>
+  <li>短缓冲先生成约 1.5 秒视频，标准缓冲约 3 秒。系统播放器还会自行缓存，若短缓冲下出现停顿请切回标准。需要鼠标操作请用直连的互动档。视频解码和插帧结果取决于投影仪的播放器。</li>
  </ol>
  <p>只允许这台 N3 通过局域网 HTTP 读取临时地址。关闭窗口或点停止后，电脑不再提供画面，投影可能播完剩余缓冲。</p>
 </dialog>

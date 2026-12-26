@@ -19,8 +19,15 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final CountDownLatch started=new CountDownLatch(1);
     private final Object outputLock=new Object();
-    private final int w,h,requested;
+    private final int w,h,requested,uhd;
+    private long lastRestart;
+    private volatile int restarts;
     final boolean audio;
+    private final boolean speed;
+    private volatile float activeHz;
+    boolean highSpeed(){return speed;}
+    float outputHz(){return speed?activeHz:0;}
+    private volatile Wire.Format rejected;
     volatile boolean expired;
     private volatile boolean closed;
     private volatile Surface surface;
@@ -28,21 +35,27 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback {
     private ScreenMode display;
     private volatile Speaker speaker;
     private volatile AvcOutput decoder;
-    private volatile boolean needKey;
+    private volatile boolean needKey,requestHd;
     private volatile long submitted;
     private volatile boolean retried;
     private Wire.Format format;
     private volatile int width,height;
-    private long lastAt,lastCount,lastDecode;
+    private long lastAt,lastCount,lastDecode,lastReal,lastOriginalInput,lastRaw;
+    private final AtomicLong originalInput=new AtomicLong(),decodedOriginals=new AtomicLong();
+    private final AtomicLong real=new AtomicLong();
     private final AtomicLong rendered=new AtomicLong(),drop=new AtomicLong(),decodeNs=new AtomicLong();
     private long receivedStamp,renderStamp,audioStamp;
     private byte[] report;
 
-    DirectReceiver(Stream.View v,Socket peer,JSONObject request)throws IOException{
-        view=v;socket=peer;
+    DirectReceiver(Stream.View v,Socket peer,JSONObject request,boolean speed)throws IOException{
+        view=v;socket=peer;this.speed=speed;
         audio=request.optBoolean("audio",false);
         w=request.optInt("w");h=request.optInt("h");requested=request.optInt("fps");
-        if(!((w==1280 && h==720)||(w==1920 && h==1080)) || requested<1 || requested>240)
+        int rate=request.optInt("uhd",0);
+        uhd=(rate==30||rate==60)?Math.min(AvcOutput.maxUhdRate(),rate):0;
+        boolean supported=w==1280 && h==720 || w==1920 && h==1080 ||
+            w==3840 && h==2160 && uhd>0 && requested<=60;
+        if(!supported || requested<1 || requested>240)
             throw new IOException("Unsupported direct geometry");
     }
     void attach(DirectSurface target,ScreenMode mode){
@@ -75,12 +88,19 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback {
             long audioHead=0;
             while(!closed){
                 Wire.Packet packet=Wire.read(in,audio);
+                if(packet.repeat() && !speed)throw new IOException("Unnegotiated repeat marker");
                 if(closed)break;
-                if(packet.kind!=Wire.CONFIG && decoder!=null && !retried && !decoder.shown &&
-                   (decoder.errored || decoder.firstInput>0 && SystemClock.elapsedRealtime()-decoder.firstInput>3500)){
-                    retryDecoder();
+                if(packet.kind!=Wire.CONFIG && decoder!=null &&
+                   (decoder.errored || !decoder.shown && decoder.firstInput>0 &&
+                    SystemClock.elapsedRealtime()-decoder.firstInput>3500)){
+                    recoverDecoder();
                 }
                 if(packet.kind==Wire.PING)continue;
+                if(packet.kind==Wire.METER){
+                    if(!speed)throw new IOException("Unnegotiated display control");
+                    ui.post(()->{if(!closed)view.meter(this,packet.stamp==1);});
+                    continue;
+                }
                 if(packet.kind==Wire.CHIME){speaker.chime(packet.bytes,packet.stamp);continue;}
                 if(packet.kind==Wire.PCM){
                     int count=packet.bytes.length/Wire.PCM_BYTES;
@@ -96,22 +116,36 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback {
                 }
                 if(packet.kind==Wire.CONFIG){
                     Wire.Format f=new Wire.Format(packet.bytes);
-                    if(Math.max(f.width,f.height)>w || Math.min(f.width,f.height)>h || f.fps>requested)
+                    if(!f.fits(w,h,requested,uhd))
                         throw new IOException("Out of range video format");
+                    if(requestHd && f.width==3840)continue;
+                    if(rejected!=null && f.width==rejected.width && f.height==rejected.height && f.fps==rejected.fps)continue;
+                    rejected=null;
+                    int previous=width>0?width:w;
+                    boolean switchScreen=speed?previous!=f.width:(previous==3840)!=(f.width==3840);
                     if(decoder!=null)decoder.close();
                     width=f.width;height=f.height;format=f;retried=false;needKey=false;
-                    ui.post(()->{if(!closed){screen.fit(f.width,f.height);view.buffering(this);}});
+                    ui.post(()->{if(!closed){
+                        if(switchScreen)display.request(f.width,f.height,f.fps);
+                        screen.fit(f.width,f.height);view.buffering(this);
+                    }});
                     decoder=new AvcOutput(this);
-                    decoder.start(surface,f,null);
+                    try{decoder.start(surface,f,null);}
+                    catch(IOException|RuntimeException error){
+                        if(f.width!=3840 && !(speed && f.fps>60))throw error;
+                        requestLowerMode();
+                    }
                     continue;
                 }
-                if(decoder==null)throw new IOException("AVC configuration required");
-                if(!needKey || packet.kind==Wire.KEY){
+                if(decoder==null && !requestHd && rejected==null)throw new IOException("AVC configuration required");
+                // Acknowledge rejected frames already in transit, but do not feed
+                // them into a codec that rejected the format.
+                if(decoder!=null && (!needKey || packet.key())){
                     try{
                         decoder.feed(packet);submitted++;needKey=false;
+                        if(!packet.repeat())originalInput.incrementAndGet();
                     }catch(IOException|RuntimeException err){
-                        if(retried || decoder.shown)throw err;
-                        retryDecoder();
+                        recoverDecoder();
                     }
                 }
                 synchronized(outputLock){receivedStamp=packet.stamp;outputLock.notifyAll();}
@@ -125,18 +159,57 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback {
             if(decoder!=null)decoder.close();
         }
     }
+    private void requestLowerMode(){
+        if(decoder!=null)decoder.close();
+        decoder=null;
+        needKey=false;
+        String message;
+        if(format.width==3840){
+            requestHd=true;
+            message="{\"type\":\"format\",\"requestHd\":true}";
+        }else{
+            rejected=format;
+            message="{\"type\":\"format\",\"rejectHeight\":"+format.height+",\"rejectFps\":"+format.fps+"}";
+        }
+        synchronized(outputLock){
+            report=message.getBytes(StandardCharsets.UTF_8);
+            outputLock.notifyAll();
+        }
+    }
+    private void recoverDecoder()throws IOException{
+        try{retryDecoder();}
+        catch(IOException|RuntimeException error){
+            if(closed || format==null || format.width!=3840 && !(speed && format.fps>60))throw error;
+            requestLowerMode();
+        }
+    }
     private void retryDecoder()throws IOException{
-        retried=true;
-        String skip=decoder.name;
+        long now=SystemClock.elapsedRealtime();
+        // Bound retries. A decoder that jammed after displaying good frames
+        // should be reopened on the same surface without dropping the session.
+        if(restarts>0 && now-lastRestart<3000)throw new IOException("Decoder cannot recover");
+        lastRestart=now;restarts++;
+        boolean opened=decoder.shown;
+        String skip=opened || format.width==3840?null:decoder.name;
+        if(!opened && retried)throw new IOException("Decoder failed to start");
+        retried=!opened;
         decoder.close();
         if(closed)throw new EOFException();
         decoder=new AvcOutput(this);
         decoder.start(surface,format,skip);
-        needKey=true;
+        synchronized(outputLock){
+            needKey=true;
+            report="{\"type\":\"key\",\"requestKey\":true}".getBytes(StandardCharsets.UTF_8);
+            outputLock.notifyAll();
+        }
     }
-    void rendered(long stamp,int skipped,long timeNs){
+    void rendered(long stamp,int skipped,long timeNs,int originals){
         if(closed)return;
         decodeNs.addAndGet(timeNs);drop.addAndGet(skipped);
+        if(originals>0){
+            decodedOriginals.addAndGet(originals);
+            real.incrementAndGet();
+        }
         if(rendered.incrementAndGet()==1)ui.post(()->{if(!closed)view.playing(this);});
         synchronized(outputLock){renderStamp=stamp;outputLock.notifyAll();}
     }
@@ -165,22 +238,35 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback {
         if(closed)return;
         long now=SystemClock.elapsedRealtime(),n=rendered.get(),elapsed=Math.max(1,now-lastAt);
         long time=decodeNs.get(),count=n-lastCount;
-        double speed=Math.round(count*10000.0/elapsed)/10.0;
+        long originals=real.get();
+        double speed=Math.round((originals-lastReal)*10000.0/elapsed)/10.0;
+        long read=originalInput.get(),raw=decodedOriginals.get();
+        double received=Math.round((read-lastOriginalInput)*10000.0/elapsed)/10.0;
+        double decoded=Math.round((raw-lastRaw)*10000.0/elapsed)/10.0;
+        lastOriginalInput=read;lastRaw=raw;
+        lastReal=originals;
         double delay=count<=0?0:Math.round((time-lastDecode)/100000.0/count)/10.0;
         lastAt=now;lastCount=n;lastDecode=time;
         try{
             JSONObject s=new JSONObject().put("type","stats").put("width",width).put("height",height)
-                .put("fps",speed).put("frames",n).put("framesDropped",drop.get()).put("decodeMs",delay);
+                .put("fps",speed).put("frames",n).put("originals",originals)
+                .put("inputFps",received).put("decodedFps",decoded)
+                .put("skippedFps",Math.max(0,Math.round((decoded-speed)*10.0)/10.0))
+                .put("framesDropped",drop.get()).put("decodeMs",delay);
             display.describe(s);
+            activeHz=(float)s.optDouble("hz",0);
+            Wire.Format failed=rejected;
+            if(failed!=null)s.put("rejectHeight",failed.height).put("rejectFps",failed.fps);
             if(speaker!=null){speaker.describe(s);view.audioState(s);}
             AvcOutput current=decoder;
+            if(current!=null)s.put("decoderName",current.name).put("operatingFps",current.operatingFps);
             s.put("lowLatency",current!=null && current.lowLatency).put("inputFrames",submitted)
-                .put("requestKey",needKey).put("decoderRetry",retried);
+                .put("requestKey",needKey).put("requestHd",requestHd).put("decoderRetry",retried).put("decoderRestarts",restarts);
             String sound=!audio?"静音":s.optBoolean("muted")?"音量为零":s.optBoolean("playError")?"声音异常":
                 s.optBoolean("audible")?(s.optBoolean("playingAudio")?"声音播放中":"收到声音"):"等待声音";
             view.report(DirectReceiver.this,String.format(Locale.CHINA,
-                "直连    %d × %d    %.1f 帧/秒    解码 %.1f ms    跳过 %d    %s    屏幕 %d Hz",
-                width,height,speed,delay,drop.get(),sound,Math.round(s.optDouble("hz",0))));
+                "直连    %d × %d    提交 %.1f 帧/秒    解码 %.1f ms    跳过 %d    %s    屏幕 %d Hz",
+                width,height,speed,delay,drop.get(),sound,Math.round(s.optDouble("hz",0))),s);
             byte[] bytes=s.toString().getBytes(StandardCharsets.UTF_8);
             if(bytes.length<=Wire.MAX_REPORT)synchronized(outputLock){report=bytes;outputLock.notifyAll();}
         }catch(JSONException ignored){}
@@ -194,7 +280,7 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback {
     }
     void disconnected(){
         expired=true;
-        if(!closed)ui.post(()->{if(!closed)view.stopped(this,"手机已停止投屏");});
+        if(!closed)ui.post(()->{if(!closed)view.stopped(this,"发送端已停止投屏");});
     }
     public void close(){
         if(closed)return;

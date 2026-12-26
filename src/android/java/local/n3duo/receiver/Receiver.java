@@ -162,8 +162,18 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
     @Override public void playing(Feed s) {
         if(s==session){panel.playing=true;panel.invalidate();}
     }
-    @Override public void report(Feed s,String message) {
-        if(s==session){panel.stats=message;if(panel.info)panel.invalidate();}
+    @Override public void meter(Feed s,boolean on) {
+        if(s==session){panel.meter=on;panel.invalidate();}
+    }
+    @Override public void report(Feed s,String message,JSONObject data) {
+        if(s!=session)return;
+        panel.stats=message;
+        panel.hz=data.optDouble("hz",0);
+        panel.fps=data.optDouble("fps",0);
+        panel.received=data.optDouble("inputFps",-1);
+        panel.decoded=data.optDouble("decodedFps",-1);
+        try{data.put("meter",panel.meter);}catch(Exception ignored){}
+        if(panel.info||panel.meter)panel.invalidate();
     }
     @Override public void stopped(Feed s,String note) {if(s==session)finishCast(note);}
     private void finishCast(String note) {
@@ -183,6 +193,10 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int key=event.getKeyCode();
+        if(panel.playing && key==KeyEvent.KEYCODE_DPAD_UP){
+            if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0)meter(session,!panel.meter);
+            return true;
+        }
         if(key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER ||
            key==KeyEvent.KEYCODE_NUMPAD_ENTER || key==KeyEvent.KEYCODE_MENU) {
             if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0) action();
@@ -201,11 +215,12 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Typeface heavy=Typeface.create("sans-serif",Typeface.BOLD);
         private final Typeface regular=Typeface.create("sans-serif",Typeface.NORMAL);
-        boolean error,connecting,playing,info;
+        boolean error,connecting,playing,info,meter;
+        double hz,fps,received=-1,decoded=-1;
         String note,ip,code,stats,display="";
         Panel(Context c) {super(c);reset();}
         void reset() {
-            error=connecting=playing=info=false;
+            error=connecting=playing=info=meter=false;hz=fps=0;received=decoded=-1;
             note="正在准备接收";ip="—";code="····  ····";stats="";invalidate();
         }
         private void rect(Canvas c,float x,float y,float w,float h,float r,int color){
@@ -220,6 +235,14 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
             label(c,""+num,93,y,19,ACCENT,true);
             label(c,text,134,y+1,23,WHITE,false);
         }
+        private void rate(Canvas c,String title,double value,int y,boolean display){
+            label(c,title,1015,y,17,MUTED,false);
+            p.setTextAlign(Paint.Align.RIGHT);
+            String number=value<0||display&&value==0?"检测中":
+                String.format(java.util.Locale.US,display?"%.1f Hz":"%.1f 帧/秒",value);
+            label(c,number,1207,y+1,display?24:21,display?ACCENT:WHITE,true);
+            p.setTextAlign(Paint.Align.LEFT);
+        }
         @Override protected void onDraw(Canvas c) {
             float scale=Math.min(getWidth()/1280f,getHeight()/720f);
             if(!playing)c.drawColor(0xff09121d);
@@ -231,6 +254,19 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
                     label(c,stats,160,81,19,WHITE,false);
                     label(c,"确定  隐藏",1090,80,17,MUTED,false);
                 }
+                if(meter){
+                    int y=info?117:35;
+                    boolean detailed=received>=0&&decoded>=0;
+                    int h=detailed?145:84;
+                    rect(c,982,y,248,h,14,0xe6091924);
+                    rect(c,998,y+16,4,h-32,2,ACCENT);
+                    rate(c,"显示",hz,y+33,true);
+                    if(detailed){
+                        rate(c,"接收",received,y+63,false);
+                        rate(c,"解码",decoded,y+93,false);
+                        rate(c,"提交",fps,y+123,false);
+                    }else rate(c,"解码",fps,y+64,false);
+                }
                 c.restore();return;
             }
             p.setShader(new RadialGradient(1025,308,635,0xff143642,0xff09121d,Shader.TileMode.CLAMP));
@@ -238,14 +274,14 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
             rect(c,80,57,52,43,12,ACCENT);
             rect(c,91,68,31,20,4,INK);rect(c,94,71,25,14,2,ACCENT);rect(c,99,90,15,3,2,INK);
             label(c,"映页",149,91,31,WHITE,true);
-            label(c,"N3   DUO",232,89,18,ACCENT,true);
+            label(c,"N3   DUO     1.6",232,89,18,ACCENT,true);
             p.setTextAlign(Paint.Align.RIGHT);
             label(c,display,1190,89,19,MUTED,false);
             p.setTextAlign(Paint.Align.LEFT);
             label(c,"连接这台投影仪",80,244,50,WHITE,true);
             step(c,1,"在手机或电脑上打开「映页」",322);
             step(c,2,"核对投影地址，输入右侧配对码",385);
-            step(c,3,"授权共享手机屏幕或电脑标签页",448);
+            step(c,3,"选择标签页、窗口或整个屏幕",448);
             label(c,"请将两台设备连接到同一局域网。",82,527,20,MUTED,false);
             rect(c,630,168,570,373,30,0xff274550);
             rect(c,631,169,568,371,29,0xff101f2d);

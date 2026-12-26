@@ -16,7 +16,8 @@ final class Stream implements Feed,PeerConnection.Observer, VideoSink, DataChann
     interface View {
         void buffering(Feed session);
         void playing(Feed session);
-        void report(Feed session,String detail);
+        void meter(Feed session,boolean enabled);
+        void report(Feed session,String detail,JSONObject data);
         void stopped(Feed session,String note);
         void audioState(JSONObject obj);
     }
@@ -175,7 +176,7 @@ final class Stream implements Feed,PeerConnection.Observer, VideoSink, DataChann
                 j.optString("codec","").replace("video/","")+"    "+state+
                 "    丢帧 "+j.optInt("framesDropped",0)+"    丢包 "+Math.max(0,j.optInt("packetsLost",0))+
                 "    屏幕 "+Math.round(j.optDouble("hz",0))+" Hz";
-            view.report(this,text);
+            view.report(this,text,j);
             if(control!=null && control.state()==DataChannel.State.OPEN && control.bufferedAmount()<16384)
                 send(j.toString());
         } catch(Exception e) { Log.w("N3Duo","Stats unavailable",e); }
@@ -192,6 +193,9 @@ final class Stream implements Feed,PeerConnection.Observer, VideoSink, DataChann
         byte[] bytes=new byte[b.data.remaining()]; b.data.get(bytes);
         String command=new String(bytes,StandardCharsets.UTF_8);
         if("stop".equals(command)) post(()->fail("发送端已停止投屏"));
+        else if("meter 1".equals(command)||"meter 0".equals(command)){
+            post(()->view.meter(this,command.endsWith("1")));
+        }
         else if(command.matches("mode [0-9]{1,4} [0-9]{1,4} [0-9]{1,3}")){
             String[] fields=command.split(" ");
             int w=Integer.parseInt(fields[1]),h=Integer.parseInt(fields[2]),fps=Integer.parseInt(fields[3]);

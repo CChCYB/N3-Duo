@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>映页 · N3 帧率诊断</title>
+<style>
+:root{color-scheme:light dark;--bg:#f2f6f5;--paper:#fff;--text:#112b39;--dim:#476272;--border:#d5e1df;--track:#e7efee;--teal:#006b61;--soft:#e4f6f0;--blue:#2156a8;--warn:#a74b12;--warning:#fff0df;--red:#b12828}
+@media(prefers-color-scheme:dark){:root{--bg:#0c171d;--paper:#14242d;--text:#e7f5fc;--dim:#b2c7d4;--border:#344956;--track:#2a424d;--teal:#6ae3c3;--soft:#153d37;--blue:#91b6ff;--warn:#ffbf7d;--warning:#452913;--red:#ffaaa1}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-variant-numeric:tabular-nums}
+main{max-width:1040px;margin:auto;padding:28px 22px 38px}header,.between{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}h1{font-size:26px;letter-spacing:-.04em}h2{font-size:19px}h3{font-size:17px}small,.small,footer{font-size:13px;color:var(--dim)}a{color:var(--teal);text-underline-offset:3px}a:hover{text-decoration-thickness:2px}
+.brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;color:var(--teal);flex-shrink:0}
+.step{display:block;font-size:13px;color:var(--dim);margin:5px 0 0}.panel{margin:20px 0;padding:23px;background:var(--paper);border:1px solid var(--border);border-radius:19px}
+.layout{display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);gap:28px;margin-top:22px}
+input,button,select{color:inherit;border:1px solid var(--border);background:var(--paper);border-radius:9px;font:inherit;min-width:0;min-height:41px;padding:7px 10px;max-width:100%}
+input{font-size:16px;width:100%}input[type=number]{text-align:right;font-weight:600}input::placeholder{color:var(--dim);font-weight:400}
+button,select{cursor:pointer}button:hover{border-color:var(--teal);background:var(--soft)}button.active{background:var(--soft);color:var(--teal);border-color:var(--teal);font-weight:600}
+.controls{display:flex;gap:7px;align-items:center;flex-wrap:wrap}select{font-size:14px}
+.field{display:grid;grid-template-columns:5.1em minmax(28px,1fr) 97px;gap:12px;align-items:center;margin-top:10px}
+.key{font-weight:600}.num{font-size:13px;color:var(--dim);text-align:right}.bar{height:11px;border-radius:9px;background:var(--track);overflow:hidden}
+.bar b{background:var(--teal);display:block;height:100%;width:0;border-radius:9px}.field[data-state="gap"] b{background:var(--warn)}.field[data-state="gap"] .key{color:var(--warn)}
+.field[data-state="empty"] b{width:0}.field[data-state="empty"] .bar{background:repeating-linear-gradient(135deg,var(--track) 0 4px,transparent 4px 8px)}
+#targetBar{background:var(--blue)}
+.rowhead{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--dim)}
+.summary{padding:17px 19px;border-radius:14px;background:var(--soft);margin:14px 0;color:var(--text)}
+.summary h3{color:var(--teal);margin-bottom:6px}.summary p{font-size:14px;line-height:1.75}
+.summary.alert{background:var(--warning)}.summary.alert h3{color:var(--warn)}
+.meta{display:grid;grid-template-columns:1fr auto;align-items:center;gap:14px}
+.meta label{font-weight:600}.meta input{width:96px;margin-right:6px}
+details{padding:12px 0 3px;border-top:1px solid var(--border);font-size:14px}summary{font-weight:600;cursor:pointer;color:var(--teal);min-height:30px}
+.full{margin:8px 0;font-size:14px}#bad{margin-top:8px;color:var(--red);font-size:13px}
+.legend{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:12px 0 0;font-size:13px}.legend span{display:inline-flex;gap:6px;align-items:center}
+.legend i{width:21px;border-top:3px solid var(--teal)}.legend .dashed{border-top:2px dashed var(--blue)}
+.legend .band{height:10px;background:var(--warning);border:0}
+#plot{width:100%;display:block;margin:4px 0 0;height:202px}#scrub{width:100%;margin:0;min-height:27px;padding:0;accent-color:var(--teal)}#when{font-weight:600;color:var(--teal)}
+.note{font-size:14px;color:var(--dim);margin-top:9px}footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+@media(max-width:755px){main{padding:16px}.layout{grid-template-columns:minmax(0,1fr);gap:20px}.panel{padding:18px;margin:15px 0}h1{font-size:23px}.legend{gap:11px}input,button,select{min-height:44px}summary{min-height:36px}}
+@media(max-width:430px){main{padding:12px}.panel{padding:14px}.field{grid-template-columns:4em minmax(0,1fr) 79px;gap:8px}.meta input{width:84px}.controls{gap:6px}.controls button{font-size:14px}.logo{width:34px;height:34px}.legend{gap:8px}.between{gap:9px}.brand{gap:8px}.summary{padding:14px}h1{font-size:21px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand">
+<svg class="logo" viewBox="0 0 44 44" aria-hidden="true"><rect x="3" y="6" width="38" height="27" rx="7" fill="none" stroke="currentColor" stroke-width="3"/><path d="M10 20h5l4-8 5 15 4-7h6M15 39h14" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+<h1>映页 · N3 帧率诊断</h1>
+</div>
+<small>1.6.0　离线使用 · 不连接设备</small>
+</header>
+<section class="panel">
+<div class="between"><h2>从哪一步开始掉帧？</h2>
+<div class="controls"><select id="preset" aria-label="选择读数或对照示例"><option value="initial">已知读数</option><option value="source">示例 · 采集偏低</option><option value="send">示例 · 发送偏低</option><option value="receive">示例 · 接收偏低</option><option value="decode">示例 · 解码偏低</option><option value="render">示例 · 提交偏低</option><option value="empty">空白读数</option><option value="edit" disabled>手动填写</option></select></div></div>
+<p class="step">投影上按 ↑ 打开角标。连续滚动约 10 秒，在电脑「查看诊断详情」中读取最近几次的中位数。</p>
+<div class="layout">
+<div>
+<div class="rowhead"><span>按同一时段的读数填写</span><span>帧/秒</span></div>
+<div id="rows"></div>
+</div>
+<div>
+<div class="meta"><label for="hz">投影显示刷新率</label><div><input type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="未知" id="hz"> Hz</div></div>
+<div id="result" role="status" aria-live="polite" class="summary"><h3 id="headline"></h3><p id="advice"></p></div>
+<details id="copy"><summary>粘贴电脑诊断读数</summary>
+<label for="paste" class="small">点「复制诊断数据」粘贴全文，也能单独粘贴五项中位数。</label>
+<input type="text" id="paste" maxlength="5000" autocomplete="off" placeholder="粘贴后自动识别读数" class="full">
+<div id="bad" role="alert"></div></details>
+<p class="small">显示刷新率与内容帧率分开统计。角标可以排除程序补发的静止样本，无法判断网页本身的重复画面。提交后还要经过系统显示和投影处理。</p>
+</div></div>
+</section>
+<section class="panel">
+<div class="between"><h2>本机模拟测试 · 1080p 直连</h2>
+<div class="controls" id="toggle"><button type="button" aria-pressed="true" class="active" id="rx">解码受限</button><button type="button" aria-pressed="false" id="net">带宽波动</button></div></div>
+<p class="step" id="condition"></p>
+<div class="legend"><span><i class="dashed"></i>目标帧率</span><span><i></i>解码帧率</span><span><i class="band"></i>受限时段</span></div>
+<svg id="plot" role="img" aria-label="本机测试中目标和实际解码帧率随时间的变化"></svg>
+<label for="scrub" class="between"><span id="when"></span><span id="measures" class="small"></span></label>
+<input type="range" id="scrub" min="1" max="49" step="1" value="10" aria-label="选取记录时间">
+<p class="note" id="explain"></p>
+</section>
+<footer><span>数值只在当前页计算。图表为本机回环测试，未测量 N3 真机。</span><span><a href="试播按钮示例.png">试播按钮位置</a>　<a href="使用说明.txt">使用说明</a></span></footer>
+</main>
+<script>
+'use strict';
+const traces={"rx":[{"target":240,"decoded":165.9,"mbps":36,"ack":29.1},{"target":240,"decoded":227.8,"mbps":47.1,"ack":22.8},{"target":240,"decoded":229,"mbps":47.5,"ack":22.2},{"target":240,"decoded":118.5,"mbps":32.6,"ack":72.8},{"target":240,"decoded":119.8,"mbps":31.8,"ack":67},{"target":240,"decoded":119,"mbps":31.9,"ack":58.5},{"target":240,"decoded":118.5,"mbps":32.9,"ack":58.1},{"target":240,"decoded":120,"mbps":32.8,"ack":58},{"target":200,"decoded":83.7,"mbps":23.3,"ack":79.9},{"target":200,"decoded":120.8,"mbps":33.3,"ack":66.1},{"target":200,"decoded":120.8,"mbps":32.8,"ack":66},{"target":200,"decoded":120,"mbps":31,"ack":59.1},{"target":200,"decoded":117.1,"mbps":32.6,"ack":58},{"target":200,"decoded":117.2,"mbps":31.8,"ack":58.4},{"target":180,"decoded":121.9,"mbps":33.1,"ack":38.3},{"target":180,"decoded":128,"mbps":42.4,"ack":26.8},{"target":180,"decoded":176,"mbps":42.9,"ack":26},{"target":180,"decoded":179.8,"mbps":41.9,"ack":26.4},{"target":180,"decoded":173.5,"mbps":42.2,"ack":25.9},{"target":180,"decoded":177,"mbps":42.9,"ack":25.6},{"target":180,"decoded":179,"mbps":42.5,"ack":25.9},{"target":180,"decoded":179,"mbps":42.2,"ack":26},{"target":180,"decoded":176,"mbps":43,"ack":26.1},{"target":180,"decoded":177,"mbps":42.7,"ack":25.7},{"target":180,"decoded":180,"mbps":42.1,"ack":26.4},{"target":180,"decoded":178,"mbps":42.5,"ack":26.2},{"target":180,"decoded":176,"mbps":43,"ack":25.7},{"target":200,"decoded":179.2,"mbps":30.9,"ack":36.4},{"target":200,"decoded":128,"mbps":43.9,"ack":24.8},{"target":200,"decoded":194.8,"mbps":44.6,"ack":24},{"target":200,"decoded":198.2,"mbps":44.5,"ack":23.6},{"target":200,"decoded":197.8,"mbps":43.9,"ack":24.8},{"target":200,"decoded":190.2,"mbps":44.8,"ack":24.5},{"target":200,"decoded":196,"mbps":44.1,"ack":24.4},{"target":200,"decoded":194,"mbps":43.7,"ack":24.7},{"target":200,"decoded":190,"mbps":45.1,"ack":24.3},{"target":200,"decoded":199,"mbps":45.1,"ack":23.9},{"target":200,"decoded":197,"mbps":44.7,"ack":23.8},{"target":200,"decoded":196.2,"mbps":43.8,"ack":24.1},{"target":200,"decoded":199,"mbps":44.4,"ack":24.2},{"target":240,"decoded":190.5,"mbps":34.5,"ack":30.2},{"target":240,"decoded":169.8,"mbps":48.3,"ack":21.4},{"target":240,"decoded":234,"mbps":47.6,"ack":21},{"target":240,"decoded":230.5,"mbps":47.6,"ack":21.7},{"target":240,"decoded":232.2,"mbps":47.8,"ack":21.2},{"target":240,"decoded":232.8,"mbps":47.4,"ack":20.9},{"target":240,"decoded":230.5,"mbps":47.2,"ack":21.6},{"target":240,"decoded":227.2,"mbps":47.3,"ack":21.3}],"net":[{"target":240,"decoded":0,"mbps":73.7,"ack":53.3},{"target":240,"decoded":119.8,"mbps":99,"ack":43.6},{"target":240,"decoded":172.2,"mbps":107.7,"ack":40.9},{"target":240,"decoded":179,"mbps":82.6,"ack":44.2},{"target":240,"decoded":204.8,"mbps":89.4,"ack":43.2},{"target":240,"decoded":212.2,"mbps":50.7,"ack":74.7},{"target":240,"decoded":112.2,"mbps":46.5,"ack":46.2},{"target":240,"decoded":162.8,"mbps":41.9,"ack":32.3},{"target":240,"decoded":212.8,"mbps":42.5,"ack":30.2},{"target":240,"decoded":210.8,"mbps":43.1,"ack":29.9},{"target":240,"decoded":212.8,"mbps":44.5,"ack":29.1},{"target":240,"decoded":223,"mbps":42,"ack":31.1},{"target":240,"decoded":207,"mbps":41.9,"ack":31.2},{"target":240,"decoded":205.6,"mbps":46.5,"ack":28},{"target":240,"decoded":230.5,"mbps":41.8,"ack":31.2},{"target":240,"decoded":210.2,"mbps":42.4,"ack":30.4},{"target":240,"decoded":207.8,"mbps":42.8,"ack":31.1},{"target":240,"decoded":212,"mbps":45.1,"ack":28.6},{"target":240,"decoded":227,"mbps":44.3,"ack":29.6},{"target":240,"decoded":212.9,"mbps":42.5,"ack":31},{"target":240,"decoded":216.6,"mbps":46.9,"ack":23.7},{"target":240,"decoded":234.8,"mbps":47.1,"ack":23.9},{"target":240,"decoded":235,"mbps":48,"ack":23.3},{"target":240,"decoded":239.5,"mbps":47.4,"ack":23.8},{"target":240,"decoded":234.8,"mbps":47.6,"ack":23.2},{"target":240,"decoded":238.2,"mbps":47.4,"ack":25},{"target":240,"decoded":236,"mbps":47.5,"ack":23.9},{"target":240,"decoded":236.5,"mbps":47.7,"ack":23},{"target":240,"decoded":237.5,"mbps":66.1,"ack":29.4},{"target":240,"decoded":226.8,"mbps":67.6,"ack":28.1},{"target":240,"decoded":232.2,"mbps":66.6,"ack":27.9},{"target":240,"decoded":227.8,"mbps":68.3,"ack":28.2},{"target":240,"decoded":232.5,"mbps":67.7,"ack":29.4},{"target":240,"decoded":230.8,"mbps":68,"ack":27.9},{"target":240,"decoded":231,"mbps":89.5,"ack":34.1},{"target":240,"decoded":212.4,"mbps":86.6,"ack":35.2},{"target":240,"decoded":210.2,"mbps":83.7,"ack":37},{"target":240,"decoded":199.6,"mbps":88,"ack":35.2},{"target":240,"decoded":211.6,"mbps":88.5,"ack":33.9},{"target":240,"decoded":213,"mbps":89.4,"ack":34.4},{"target":240,"decoded":210,"mbps":89.9,"ack":34.1},{"target":240,"decoded":217.1,"mbps":87.4,"ack":35},{"target":240,"decoded":207.2,"mbps":88.8,"ack":34.7},{"target":240,"decoded":214.6,"mbps":89,"ack":34.2},{"target":240,"decoded":213,"mbps":88.9,"ack":34},{"target":240,"decoded":211.6,"mbps":89.5,"ack":34.4},{"target":240,"decoded":215,"mbps":87.2,"ack":35.1},{"target":240,"decoded":208.2,"mbps":90,"ack":34.4},{"target":240,"decoded":215,"mbps":86.3,"ack":35},{"target":240,"decoded":207.8,"mbps":88.4,"ack":34.9}]};
+const $=id=>document.getElementById(id);
+const names=['目标','采集','发送','接收','解码','提交'];
+const presets={
+ initial:[240,null,null,null,null,120,null],
+ source:[240,240,119,119,118,118,117],
+ send:[240,240,238,122,121,120,120],
+ receive:[240,240,239,236,120,119,119],
+ decode:[240,240,238,237,235,120,119],
+ render:[240,240,239,238,237,234,119],
+ empty:Array(7).fill(null)
+};
+const fields=[$('hz')],bars=[],rows=[];
+for(let i=0;i<names.length;i++){
+ const row=document.createElement('div');row.className='field';
+ const label=document.createElement('label');label.className='key';label.htmlFor='f'+i;label.textContent=names[i];
+ const bar=document.createElement('div');bar.className='bar';bar.setAttribute('aria-hidden','true');
+ const fill=document.createElement('b');if(i===0)fill.id='targetBar';bar.append(fill);
+ const field=document.createElement('input');field.type='number';field.step='any';field.min='0';field.max='1000';field.id=label.htmlFor;
+ field.placeholder='未知';field.inputMode='decimal';field.autocomplete='off';
+ row.append(label,bar,field);$('rows').append(row);fields.push(field);bars.push(fill);rows.push(row);
+}
+const msgs=[
+ ['采集速度低于目标','先看网页或视频自身的更新速度。打开电脑「测试画面」并投这一页做对照。若只有某个网页偏低，检查播放器设置、后台节流和窗口是否最小化。'],
+ ['采集到发送之间有落差','对比「优先 CPU」和「优先显卡」，同时检查编码耗时与回执。回执较慢时，电脑会合并来不及发送的旧画面。'],
+ ['接收速度低于发送','对比接收回执和局域网负载。投影端给解码器送入数据太慢也会引起差距。可先暂停其他大流量任务再比较。'],
+ ['接收速度高于解码','检查投影端解码耗时和积压。先用 1080p 优先试播，观察是否自动回退。若同一场景多次稳在 120，可用 120 帧档比较延迟。'],
+ ['解码后有画面被跳过','按投影遥控器「确定」查看跳过帧数。投影端会优先提交新画面。对比低一档的显示回执和操作响应。']
+];
+const known=n=>Number.isFinite(n);
+function diagnose(v){
+ const [hz,target,source,sent,received,decoded,shown]=v;
+ const a=v.slice(1);
+ if(fields.some(e=>!e.validity.valid))return ['请检查输入的读数','每一项可填 0 至 1000 之间的数字，未知数据请留空。',-1];
+ if(hz===0||target===0)return ['刷新率或目标尚不可用','等连接稳定后再填显示刷新率和当前目标。暂时没有读数可以留空。',-1];
+ if(source===0)return ['还没有收到源画面','恢复被投窗口，再点电脑端「刷新画面」。若页面静止，先连续滚动再读数。',1];
+ if(known(hz)&&known(target)&&hz+1<target)return ['当前显示模式低于目标','投影系统报告 '+hz+' Hz，低于目标 '+target+' 帧/秒。先等模式切换稳定，再检查 N3 目前可用的显示模式。',0];
+ for(let i=1;i<a.length;i++){
+   const prev=a[i-1],cur=a[i];
+   if(!known(prev)||!known(cur))continue;
+   if(cur===0&&prev>0)return [names[i]+'暂时没有新画面','先连续滚动约 10 秒再读数。若一直是 0，请在电脑点击「刷新画面」。'+msgs[i-1][1],i];
+   if(prev>=16&&prev-cur>=6&&cur<prev*.8)return [...msgs[i-1],i];
+ }
+ if(known(target)&&target<=121&&target>=119&&hz>=239)
+   return ['目前目标就是 120 帧','在实时状态查看硬解申报值。若显示 240 Hz 且希望继续试，点「试播 1080p · 240 帧」。设备拒绝时会自动回退。'];
+ if(known(decoded)&&known(hz)&&decoded>0&&hz>=decoded*1.5&&a.some(n=>!known(n))){
+   const fact='屏幕报告 '+hz+' Hz，解码约 '+decoded+' 帧/秒。';
+   return [fact,'还需要对照目标、采集、发送和接收。'+(hz>=239?'若目标已经是 120，先看硬解申报值，再决定是否试播 240。':'')+'只看这两项无法判断 N3 的解码上限。'];
+ }
+ if(a.slice(1).some(n=>!known(n)))return ['补齐相邻环节的读数','未知数据可以留空。也可粘贴电脑端五个环节的中位数，或者从右上角选择一个示例。'];
+ if(a.slice(1).some(n=>n<8))return ['先让画面动起来','静止时发送端会减少补发。请使用持续运动的画面或连续滚动，再比较读数。'];
+ if(a.slice(1).some((e,j)=>j&&e-a[j]>Math.max(10,a[j]*.2)))
+   return ['请用同一时段的中位数','某个下游读数明显高于上游，可能仍在清理积压或切换画质。等约 10 秒重新比较。'];
+ if(!known(target)||!known(hz))return ['相邻环节没有明显落差','填入当前目标和投影刷新率，进一步比较源画面和显示模式。'];
+ if(shown<target*.8)return ['多处小幅下降累积','从目标到提交的累计差距较大。对比同一网页的编码耗时、回执和跳过帧数。'];
+ return ['五个环节没有明显落差','如果操作仍有滞后，检查显示回执。交互时优先使用直连，系统投视频的分段缓存会增加等待时间。'];
+}
+function refresh(){
+ const values=fields.map(e=>e.value===''||!e.validity.valid?null:e.valueAsNumber);
+ const scale=Math.max(60,...values.filter(known));
+ const [h,b,index]=diagnose(values);
+ bars.forEach((bar,i)=>{
+   const val=values[i+1];bar.style.width=(known(val)?100*val/scale:0)+'%';
+   rows[i].dataset.state=known(val)?i===index?'gap':'filled':'empty';
+ });
+ $('headline').textContent=h;$('advice').textContent=b;$('result').classList.toggle('alert',index!==undefined);
+}
+function update(values){
+ fields.forEach((e,i)=>e.value=values[i]??'');refresh();
+}
+function manual(){
+ $('preset').value='edit';$('paste').value='';$('bad').textContent='';refresh();
+}
+fields.forEach(e=>e.addEventListener('input',manual));
+$('preset').addEventListener('change',()=>{
+ $('paste').value='';$('bad').textContent='';update(presets[$('preset').value]);
+});
+$('paste').addEventListener('input',()=>{
+ const text=$('paste').value.trim();
+ const line=text.split(/\r?\n/).find(a=>names.slice(1).every(n=>a.includes(n)))||text;
+ const match=line.match(/采集\s*(\d+(?:\.\d+)?)\s*(?:帧\/秒)?\s*(?:→|->)\s*发送\s*(\d+(?:\.\d+)?)\s*(?:帧\/秒)?\s*(?:→|->)\s*接收\s*(\d+(?:\.\d+)?)\s*(?:帧\/秒)?\s*(?:→|->)\s*解码\s*(\d+(?:\.\d+)?)\s*(?:帧\/秒)?\s*(?:→|->)\s*提交\s*(\d+(?:\.\d+)?)(?![.\d])/);
+ if(!match||match.slice(1).some(v=>Number(v)>1000)){
+   $('bad').textContent=text?'没有识别到完整的五项读数，已保留原值。':'';return;
+ }
+ const values=match.slice(1).map(Number);
+ $('preset').value='edit';$('bad').textContent='';
+ const mode=text.match(/互动直连\s*\d+\s*[×x]\s*\d+\s*\/\s*(\d+(?:\.\d+)?)\s*帧/);
+ const display=text.match(/投影显示\s+(?:\d+\s*[×x]\s*\d+\s*\/\s*)?(\d+(?:\.\d+)?)\s*Hz/i);
+ const rate=(match,id)=>match&&Number(match[1])>0&&Number(match[1])<=1000?Number(match[1]):$(id).value;
+ update([rate(display,'hz'),rate(mode,'f0'),...values]);$('paste').value='';
+ $('copy').open=false;
+});
+update(presets.initial);
+let mode='rx';
+const chart=$('plot'),slider=$('scrub');
+const config={
+ rx:{from:3,to:14,pos:10,condition:'第 3 至 14 秒将模拟接收端的输出限制在 120 帧/秒，随后解除限制。',explain:'接收端接受了 240 帧配置。负载持续偏高时，电脑降到 200、180 帧。两端恢复稳定后重新试到 200 和 240 帧，全程保留 1080p。'},
+ net:{from:5,to:20,pos:14,condition:'密集图文滚动。第 5 至 20 秒将带宽从 180 Mbps 限到 50 Mbps，随后恢复。',explain:'发送端在拥堵时降低码率，带宽恢复后分步提高。更高码率能保留更多细节，也会增加编码负载。个别采样略高于目标来自采样时间差。'}
+};
+function plot(){
+ const data=traces[mode],cfg=config[mode],w=Math.floor(chart.clientWidth),h=202,L=34,R=w-12,T=15,B=h-27;
+ if(w<115)return;
+ const pos=Number(slider.value),s=data[pos-1];
+ const x=i=>L+(R-L)*i/data.length,y=v=>B-(B-T)*Math.min(260,Math.max(0,v))/260;
+ chart.replaceChildren();
+ function draw(type,attrs,text){
+  const el=document.createElementNS('http://www.w3.org/2000/svg',type);
+  for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
+  if(text!==undefined)el.textContent=text;
+  chart.append(el);
+ }
+ function label(cx,cy,t,anchor){
+  draw('text',{x:cx,y:cy,fill:'var(--dim)','font-size':12,'text-anchor':anchor},t);
+ }
+ draw('rect',{x:x(cfg.from),y:T,width:x(cfg.to)-x(cfg.from),height:B-T,fill:'var(--warning)'});
+ for(const k of [0,60,120,180,240]){
+   draw('line',{x1:L,y1:y(k),x2:R,y2:y(k),stroke:'var(--border)'});
+   label(L-7,y(k)+4,k,'end');
+ }
+ const step=w>510?5:10;
+ for(let i=0;i<data.length-2;i+=step)label(x(i),B+18,i===0?'0 秒':i,i===0?'start':'middle');
+ for(const [name,color,dash] of [['decoded','var(--teal)','none'],['target','var(--blue)','5 4']]){
+   let d='';
+   data.forEach((p,i)=>{d+=i===0?'M'+x(1)+' '+y(p[name]):(name==='target'?' H'+x(i+1)+' V'+y(p[name]):' L'+x(i+1)+' '+y(p[name]));});
+   draw('path',{d,fill:'none',stroke:color,'stroke-width':name==='target'?2:2.8,'stroke-linejoin':'round','stroke-dasharray':dash});
+ }
+ draw('line',{x1:x(pos),x2:x(pos),y1:T,y2:B,stroke:'var(--dim)','stroke-dasharray':'2 3'});
+ draw('circle',{cx:x(pos),cy:y(s.decoded),r:4.5,fill:'var(--teal)'});
+ $('when').textContent='约第 '+pos+' 秒　解码 '+s.decoded+' 帧/秒';
+ $('measures').textContent='目标 '+s.target+' 帧/秒　发送 '+s.mbps+' Mbps　回执 '+s.ack+' ms';
+ slider.setAttribute('aria-valuetext',$('when').textContent+' '+$('measures').textContent);
+}
+function pick(id){
+ mode=id;
+ for(const b of ['rx','net']){
+  $(b).classList.toggle('active',b===mode);$(b).setAttribute('aria-pressed',String(b===mode));
+ }
+ slider.max=traces[mode].length;slider.value=config[mode].pos;
+ $('condition').textContent=config[mode].condition;$('explain').textContent=config[mode].explain;plot();
+}
+for(const id of ['rx','net'])$(id).onclick=()=>pick(id);
+slider.oninput=plot;
+chart.addEventListener('click',e=>{
+ const fraction=(e.clientX-chart.getBoundingClientRect().left-34)/(chart.clientWidth-46);
+ slider.value=Math.round(fraction*traces[mode].length);plot();
+});
+new ResizeObserver(plot).observe(chart);
+pick('rx');
+</script>
+</body>
+</html>

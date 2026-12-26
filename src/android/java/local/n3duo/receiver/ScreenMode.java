@@ -1,6 +1,7 @@
 package local.n3duo.receiver;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Build;
 import android.view.*;
 import java.util.Locale;
@@ -21,6 +22,22 @@ final class ScreenMode implements SurfaceHolder.Callback {
         float max=0;
         for(Display.Mode m:choices)max=Math.max(max,m.getRefreshRate());
         return max;
+    }
+    // Collect per-resolution modes without opening a new window or changing
+    // the projector. A 240 Hz mode at 720p may not exist at 1080p.
+    static void capabilities(Context context,JSONObject result){
+        try{
+            WindowManager manager=(WindowManager)context.getSystemService(Context.WINDOW_SERVICE);
+            Display.Mode[] choices=manager.getDefaultDisplay().getSupportedModes();
+            for(int h:new int[]{1080,720}){
+                float hz=0;
+                for(Display.Mode m:choices)
+                    if(height(m)>=h && width(m)>=h*16/9)hz=Math.max(hz,m.getRefreshRate());
+                // Android can still scale to a smaller physical display.
+                if(hz==0)hz=fastest(choices);
+                if(hz>0)result.put("hz"+h,Math.min(240,Math.round(hz)));
+            }
+        }catch(Exception ignored){}
     }
     String summary(){
         try{

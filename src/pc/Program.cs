@@ -17,8 +17,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("映页 · N3 Duo")]
 [assembly: AssemblyProduct("N3 Duo")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 namespace N3Duo {
     internal static partial class Program {
@@ -121,14 +121,19 @@ namespace N3Duo {
         static Dictionary<string,string> Parse(string s) {return new JavaScriptSerializer().Deserialize<Dictionary<string,string>>(s);}
         static string Json(object o){return new JavaScriptSerializer().Serialize(o);}
         static string Field(Dictionary<string,string> d,string key){string value;return d!=null && d.TryGetValue(key,out value)?value??"":"";}
+        static int Rate(Dictionary<string,string> data,string key){
+            int rate;
+            return int.TryParse(Field(data,key),out rate) && rate>=24 && rate<=240?rate:0;
+        }
         static string Failure(string why) {return Json(new{ok=false,message=why});}
-        static string Signal(string body) {
+        static string Signal(string body,Interactive interactive=null) {
             var data=Parse(body);
             string code=Field(data,"code"),ip=Field(data,"ip"),sdp=Field(data,"sdp");
+            int uhd=Field(data,"uhd")=="60"?60:Field(data,"uhd")=="30"?30:0;
             IPAddress remote,local;
             if(!Reachable(ip,out remote,out local))return Failure("投影地址必须是同一局域网里的 IPv4 地址，请核对投影上的数字。");
             if(!Regex.IsMatch(code,@"\A[0-9]{8}\z"))return Failure("请输入投影上显示的 8 位配对码。");
-            if(!sdp.StartsWith("v=0\r\n") || !sdp.Contains("m=video ") || sdp.Length>70000)return Failure("无法读取网页视频，请重新选择标签页。");
+            if(interactive==null && (!sdp.StartsWith("v=0\r\n") || !sdp.Contains("m=video ") || sdp.Length>70000))return Failure("无法读取视频，请重新选择画面。");
             bool different=false;
             try {
                 using(var socket=new TcpClient(new IPEndPoint(local,0))) {
@@ -148,13 +153,31 @@ namespace N3Duo {
                     })) {
                         ssl.AuthenticateAsClient("n3duo.lan",null,SslProtocols.Tls12,false);
                         using(var reader=new BufferedStream(ssl,4096)){
-                            Write(ssl,Json(new{app="n3duo-1",pin=code.Substring(4)})+"\n");
+                            Write(ssl,Json(new{app="n3duo-1",pin=code.Substring(4),fast=interactive!=null?1:0,stream=interactive!=null?2:1,speed=interactive!=null?1:0})+"\n");
                             var auth=Parse(Line(reader,1024));
                             switch(Field(auth,"status")){
                                 case "ok": break;
                                 case "busy":return Failure("这台投影正在播放。请先按遥控器返回键停止。");
                                 case "pin":return Failure("配对码后 4 位不正确，请核对投影上的新号码。");
                                 default:return Failure("配对失败，请重新打开投影接收端。");
+                            }
+                            if(interactive!=null){
+                                if(Field(auth,"fast")!="1")return Json(new{fallback=true});
+                                // UHD is opt-in at both ends. Older receivers keep the original
+                                // 1080p request and can still take a normal WebRTC 4K offer.
+                                int limit=Field(auth,"uhd")=="60"?60:Field(auth,"uhd")=="30"?30:0;
+                                if(uhd>limit)return Json(new{fallback=true});
+                                // Reserve the HD envelope for in-session changes. UHD has its own
+                                // negotiated rate. The per-format CONFIG packet sets the actual FPS.
+                                string hello=limit>0?Json(new{fast=1,w=1920,h=1080,fps=240,uhd=limit,audio=true}):
+                                    Json(new{fast=1,w=1920,h=1080,fps=240,audio=true});
+                                Write(ssl,hello+"\n");
+                                var ready=Parse(Line(reader,1024));
+                                if(Field(ready,"status")!="ok")return Failure("互动投屏未就绪，请改用普通直连档。");
+                                var caps=new{rate1080=Rate(auth,"rate1080"),rate720=Rate(auth,"rate720"),
+                                    hz1080=Rate(auth,"hz1080"),hz720=Rate(auth,"hz720")};
+                                interactive.Transfer(socket,reader,ssl,limit,caps,Field(auth,"meter")=="1",Field(auth,"tagged")=="1");
+                                return null;
                             }
                             Write(ssl,Json(new{sdp=sdp})+"\n");
                             var reply=Parse(Line(reader,Limit));
@@ -190,7 +213,7 @@ namespace N3Duo {
             Write(s,"HTTP/1.1 "+status+"\r\nContent-Type: "+mime+"\r\nContent-Length: "+payload.Length+
                 "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff"+
                 "\r\nX-Frame-Options: DENY\r\nPermissions-Policy: camera=(),microphone=(),display-capture=(self)"+
-                "\r\nContent-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; media-src blob: 'self'"+
+                "\r\nContent-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' ws://"+host+"; media-src blob: 'self'"+
                 "\r\nConnection: close\r\n\r\n");
             s.Write(payload,0,payload.Length);s.Flush();
         }
@@ -215,14 +238,18 @@ namespace N3Duo {
                         if(Field(headers,"Host")!=host || headers.ContainsKey("Transfer-Encoding")){Deny(s);return;}
                         string route=start[1].Substring(PathKey.Length);
                         if(start[0]=="GET") {
+                            if(route=="interactive"){
+                                Interactive.Open(socket,reader,s,headers);return;
+                            }
                             string mime;
                             switch(route) {
                                 case "": route="index.html"; mime="text/html; charset=utf-8";break;
                                 case "cinema.html":case "test.html":mime="text/html; charset=utf-8";break;
                                 case "test.css":case "style.css":mime="text/css; charset=utf-8";break;
-                                case "phone.js":case "qrcode.js":case "cinema.js":case "encode.js":case "ts.js":case "test.js":case "app.js":mime="application/javascript; charset=utf-8";break;
+                                case "interactive.js":case "pace.js":case "capture.js":case "phone.js":case "qrcode.js":case "cinema.js":case "encode.js":case "ts.js":case "test.js":case "app.js":mime="application/javascript; charset=utf-8";break;
                                 case "NOTICE.txt":mime="text/plain; charset=utf-8";break;
-                                case "motion.mp4":mime="video/mp4";break;
+                                case "motion.mp4":case "detail.mp4":mime="video/mp4";break;
+                                case "N3Receiver.apk":mime="application/vnd.android.package-archive";break;
                                 case "icon.png":mime="image/png";break;
                                 default: Deny(s);return;
                             }
