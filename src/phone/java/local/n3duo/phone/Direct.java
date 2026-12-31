@@ -17,7 +17,10 @@ final class Direct {
     private final InetAddress address;
     private String code;
     private final Quality quality;
-    private final boolean audio;
+    private final boolean audio,wantMotion;
+    private boolean useMotion;
+    private int decoderHint,requestedRate;
+    private final RateHint rateHint=new RateHint();
     private final MediaProjection projection;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final PairClient pairing=new PairClient();
@@ -42,8 +45,8 @@ final class Direct {
     private long sumUs,samples;
     private int sampleMs=-1;
 
-    Direct(CastService c,Lan network,InetAddress ip,String pin,Quality q,boolean share,MediaProjection mp){
-        owner=c;lan=network;address=ip;code=pin;quality=q;audio=share;projection=mp;
+    Direct(CastService c,Lan network,InetAddress ip,String pin,Quality q,boolean share,MediaProjection mp,boolean smooth){
+        owner=c;lan=network;address=ip;code=pin;quality=q;audio=share;projection=mp;wantMotion=smooth;
     }
     void start(){
         owner.update("正在连接低延迟模式",address.getHostAddress());
@@ -65,10 +68,16 @@ final class Direct {
     JSONObject request(JSONObject hello)throws JSONException{
         int hz=hello.optInt("hz"+quality.shortEdge);
         int decoder=hello.optInt("rate"+quality.shortEdge);
-        negotiated=quality.negotiate(FastCapture.peak(owner),hz,decoder);
+        int peak=FastCapture.peak(owner);
+        requestedRate=Math.min(peak,quality.fps);
+        negotiated=quality.negotiate(peak,hz,decoder,hello.optInt("hdTrial")==1);
+        decoderHint=decoder;
+        useMotion=wantMotion && hello.optInt("motion")==1;
         tagged=hello.optInt("tagged")==1;canMeter=hello.optInt("meter")==1;
-        return new JSONObject().put("fast",1).put("w",quality.limit).put("h",quality.shortEdge)
+        JSONObject request=new JSONObject().put("fast",1).put("w",quality.limit).put("h",quality.shortEdge)
             .put("fps",negotiated).put("audio",audio);
+        if(useMotion)request.put("motion",1);
+        return request;
     }
     private void begin(){
         if(closed)return;
@@ -172,13 +181,28 @@ final class Direct {
         if(s.has("decodedFps"))detail+=String.format(Locale.CHINA,"\n接收 %.1f  ·  解码 %.1f  ·  提交 %.1f",
             s.optDouble("inputFps",0),s.optDouble("decodedFps",0),fps);
         else detail+=String.format(Locale.CHINA,"\n投影输出 %.1f 帧/秒",fps);
+        int state=s.optInt("motionState",0);
+        if(wantMotion && !useMotion)detail+="\n更新投影端至 1.6.1 可用运动补帧";
+        else if(useMotion){
+            if(state==1)detail+=String.format(Locale.CHINA,"\n补帧 +%.1f  ·  合计输出 %.1f  ·  上限 %d 帧/秒",
+                s.optDouble("extraFps",0),s.optDouble("outputFps",0),s.optInt("motionGoal",0));
+            else if(state==2)detail+="\n补帧负载过高或不兼容，已切回原生直连";
+            else detail+="\n正在启动投影端补帧";
+        }
         detail+=Mirror.refreshRate(s);
+        int hz=(int)Math.round(s.optDouble("hz",0)),mode=(int)Math.round(s.optDouble("modeHz",0));
+        if(hz>0 && mode>=24 && mode<=1000 && Math.abs(mode-hz)>1)detail+="  ·  系统模式 "+mode+" Hz";
         if(c.virtualHz>0)detail+="  ·  录屏 "+c.virtualHz+" Hz";
         detail+="\n"+(latency>=0?"回执 "+latency+" ms":"等待新画面回执")+"  ·  合并 "+bypassed+" 帧";
+        if(decoderHint>=60 && negotiated>decoderHint && c.targetFps>decoderHint)
+            detail+="  ·  尝试超出解码标称 "+decoderHint+" 帧";
         long drops=c.codecDrops;
         if(drops>previousCodecDrops)detail+="  ·  编码跳过 "+(drops-previousCodecDrops);
         previousCodecDrops=drops;
         if(c.reopens>0)detail+="  ·  恢复 "+c.reopens+" 次";
+        String hint=rateHint.observe(now,requestedRate,c.targetFps,c.fps,negotiated,hz,read,sent,
+            s.optDouble("inputFps",-1),s.optDouble("decodedFps",-1),fps);
+        if(!hint.isEmpty())detail+="\n"+hint;
         long skipped=missed,remoteDrops=s.optLong("audioDrops",0);
         boolean outputLoss=remoteDrops-previousRemoteDrops>=5 && !s.optBoolean("playError");
         boolean audioPressure=audio && (skipped-previousMissed>=5 || outputLoss) &&
@@ -195,8 +219,8 @@ final class Direct {
         }
         if(canMeter && s.has("meter"))owner.receiverMeter(s.optBoolean("meter"));
         if(audio)owner.soundNotice(playback.notice(s));
-        owner.sampled("低延迟直连",detail);
-        c.feedback((int)Math.round(s.optDouble("hz",0)),read,sent,(int)Math.round(fps),
+        owner.sampled(useMotion && state==1?"直连 · 运动补帧":"低延迟直连",detail);
+        c.feedback(hz,read,sent,(int)Math.round(fps),
             s.optDouble("decodeMs",0),latency,audioPressure);
     }
     void video(Wire.Packet format,Wire.Packet frame){
@@ -215,14 +239,25 @@ final class Direct {
             enqueue(format);enqueue(frame);
         }
     }
+    private void audioBacklog(){
+        long now=SystemClock.elapsedRealtime();
+        missed++;audioWindow.congestion(now);pressureUntil=now+4000;
+    }
     void enqueue(Wire.Packet p){
         synchronized(queue){
             if(closed)return;
-            if(p.kind==Wire.PCM && sounds>=audioWindow.queuedLimit()){
+            // At high frame rates a full video window can coincide with
+            // several 10 ms audio blocks. Retire stale PCM before overflow,
+            // never discard a video reference. Merge redundant meter requests.
+            if(p.kind==Wire.METER){
+                for(Iterator<Wire.Packet> i=queue.iterator();i.hasNext();)if(i.next().kind==Wire.METER)i.remove();
+            }
+            if(sounds>0 && (queue.size()>=16 || p.kind==Wire.PCM && sounds>=audioWindow.queuedLimit())){
                 for(Iterator<Wire.Packet> i=queue.iterator();i.hasNext();){
-                    if(i.next().kind==Wire.PCM){i.remove();sounds--;missed++;long now=SystemClock.elapsedRealtime();audioWindow.congestion(now);pressureUntil=now+4000;break;}
+                    if(i.next().kind==Wire.PCM){i.remove();sounds--;audioBacklog();break;}
                 }
             }
+            if(queue.size()>=16 && p.kind==Wire.PCM){audioBacklog();return;}
             if(queue.size()>16){fail("网络持续阻塞，已停止共享");return;}
             if(p.kind==Wire.PCM)sounds++;
             queue.addLast(p);queue.notifyAll();

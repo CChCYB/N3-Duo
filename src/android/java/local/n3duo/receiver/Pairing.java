@@ -137,7 +137,7 @@ final class Pairing implements Closeable {
                             if(login.optInt("stream")==2)reply.put("uhd",AvcOutput.maxUhdRate());
                             if(speed){
                                 reply.put("rate1080",AvcOutput.maxRate(1080)).put("rate720",AvcOutput.maxRate(720));
-                                reply.put("meter",1).put("tagged",1);
+                                reply.put("meter",1).put("tagged",1).put("motion",1).put("hdTrial",1);
                                 ScreenMode.capabilities(context,reply);
                             }
                             out.write((reply.toString()+"\n").getBytes(StandardCharsets.UTF_8));out.flush();

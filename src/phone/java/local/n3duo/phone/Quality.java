@@ -26,9 +26,15 @@ final class Quality {
             peak>60?new int[]{7,5,6,4,0,1,2,3}:new int[]{5,4,0,1,2,3};
     }
     int negotiate(int peak,int hz,int decoder){
+        return negotiate(peak,hz,decoder,false);
+    }
+    int negotiate(int peak,int hz,int decoder,boolean highRateTrial){
         int cap=Math.max(1,Math.min(peak,fps));
         if(hz>=24 && hz<=1000)cap=Math.min(cap,hz);
-        if(decoder>=24 && decoder<=240)cap=Math.min(cap,decoder);
+        // Only newer peers can reject an optimistic HD configuration and
+        // recover at a lower rate. Never overrule a low-refresh display.
+        boolean trial=highRateTrial && direct && cap>60 && hz>=cap && hz<=1000 && decoder>=60;
+        if(!trial && decoder>=24 && decoder<=240)cap=Math.min(cap,decoder);
         return cap;
     }
     Quality fallback(){return limit>1280?ALL[2]:new Quality("兼容  ·  720p  60 帧",1280,720,60,6500000,false);}

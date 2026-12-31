@@ -60,7 +60,7 @@ details{padding:12px 0 3px;border-top:1px solid var(--border);font-size:14px}sum
 </div>
 <div>
 <div class="meta"><label for="hz">投影显示刷新率</label><div><input type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="未知" id="hz"> Hz</div></div>
-<div id="result" role="status" aria-live="polite" class="summary"><h3 id="headline"></h3><p id="advice"></p></div>
+<div id="result" role="status" aria-live="polite" class="summary"><h3 id="headline"></h3><p id="advice"></p><p id="motionStats" hidden></p></div>
 <details id="copy"><summary>粘贴电脑或手机直连读数</summary>
 <label for="paste" class="small">电脑点「复制诊断数据」，手机直连点「复制诊断」。同时有两组手机读数时优先分析切回前的状态。</label>
 <input type="text" id="paste" maxlength="5000" autocomplete="off" placeholder="粘贴后自动识别读数" class="full">
@@ -68,7 +68,7 @@ details{padding:12px 0 3px;border-top:1px solid var(--border);font-size:14px}sum
 <details id="mobileHelp" hidden><summary>只有手机出声时怎么判断？</summary>
 <p class="small">在「声音诊断」中先点「投影试音」。听不到两声时，检查投影音量和音响输出。然后暂停其他媒体，点「内录自检」。自检不通过时可点「重连内录」。</p>
 <p class="small">如果相册有声，但某个应用提示内录静音，可能是播放应用或系统限制。可试用手机系统投屏。安卓允许手机继续外放，建议先保留两端音量。</p></details>
-<p class="small">显示刷新率与内容帧率分开统计。角标可以排除程序补发的静止样本，无法判断网页本身的重复画面。提交后还要经过系统显示和投影处理。</p>
+<p class="small">显示刷新率与内容帧率分开统计。手机开启运动补帧时，上表的「提交」只计原始画面。补帧与合计输出来自投影应用的渲染统计，之后还要经过系统合成与投影处理。</p>
 </div></div>
 </section>
 <section class="panel">
@@ -146,7 +146,7 @@ function diagnose(v){
    if(prev>=16&&prev-cur>=6&&cur<prev*.8)return [...msgs[i-1],i];
  }
  if(phone && target>=119 && target<=121 && hz>=239 && decoded>=110 && shown>=110)
-    return ['手机目标为 120 帧','投影刷新率为 '+hz+' Hz。高刷屏可重复显示同一张画面。若手机或系统录屏上限为 120 帧，无法传出 240 张不同的画面。'];
+    return ['手机目标为 120 帧','投影刷新率为 '+hz+' Hz。高刷屏可重复显示同一张画面。系统录屏每秒最多给出 120 张画面时，可在手机开启运动补帧，让投影端生成中间帧。'];
  if(!phone && known(target)&&target<=121&&target>=119&&hz>=239)
    return ['目前目标就是 120 帧','在实时状态查看硬解申报值。若显示 240 Hz 且希望继续试，点「试播 1080p · 240 帧」。设备拒绝时会自动回退。'];
  if(known(decoded)&&known(hz)&&decoded>0&&hz>=decoded*1.5&&a.some(n=>!known(n))){
@@ -161,7 +161,26 @@ function diagnose(v){
  if(shown<target*.8)return ['多处小幅下降累积','从目标到提交的累计差距较大。对比同一画面的编码耗时、回执和跳过帧数。'];
  return ['五个环节没有明显落差','如果操作仍有滞后，检查显示回执。交互时优先使用直连，系统投视频的分段缓存会增加等待时间。'];
 }
+function showMotion(part,values){
+ const m=part.match(/补帧\s*\+([\d.]+)\s*·\s*合计输出\s*([\d.]+)\s*·\s*上限\s*(\d+)/);
+ const node=$('motionStats');
+ if(m){
+   const [extra,total,limit]=m.slice(1).map(Number);
+   if(![extra,total,limit].every(x=>known(x)&&x>=0&&x<=1000)||extra>total||limit>240)return;
+   let note='投影应用共输出 '+total+' 帧/秒，其中补帧 '+extra+' 帧/秒。';
+   if(limit>0 && known(values[0]) && limit+1<Math.min(values[0],240))note+='为保持响应，补帧上限已调至 '+limit+' 帧/秒。';
+   else if(limit>0 && limit<240)note+='补帧上限跟随当前显示模式。';
+   else if(total<values[6]*.8)note+='投影渲染偏慢，可关闭补帧对比。';
+   else if(extra===0)note+='当前未生成中间帧，请在连续运动时复测。';
+   else note+='输出数含中间帧，不代表手机采集速度或实际亮屏次数。';
+   node.textContent=note;
+ }else if(part.includes('已切回原生直连')){
+   node.textContent='投影端未能稳定补帧，已回退原生低延迟。';
+ }else return;
+ node.hidden=false;
+}
 function refresh(){
+ $('motionStats').hidden=true;$('motionStats').textContent='';
  const values=fields.map(e=>e.value===''||!e.validity.valid?null:e.valueAsNumber);
  const scale=Math.max(60,...values.filter(known));
  const [h,b,index]=diagnose(values);
@@ -196,7 +215,7 @@ $('paste').addEventListener('input',()=>{
    if(values.some(n=>n>1000)||values.slice(2).some(n=>n==null)){
      $('bad').textContent='未识别到完整的手机直连数据。请检查接收端版本，或手动填写已知项目。';return;
    }
-   selectSource(true);$('preset').value='edit';$('bad').textContent='';update(values);
+   selectSource(true);$('preset').value='edit';$('bad').textContent='';update(values);showMotion(part,values);
    $('paste').value='';$('copy').open=false;return;
  }
  const line=text.split(/\r?\n/).find(a=>names.slice(1).every(n=>a.includes(n)))||text;

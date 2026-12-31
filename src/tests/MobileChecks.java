@@ -6,6 +6,8 @@ import java.util.*;
 import local.n3duo.shared.Wire;
 import local.n3duo.receiver.OutputClock;
 import local.n3duo.receiver.DisplayFit;
+import local.n3duo.receiver.MotionCadence;
+import local.n3duo.receiver.MotionHealth;
 
 /** Deterministic host checks. No Android device or network is contacted. */
 public final class MobileChecks {
@@ -291,6 +293,45 @@ public final class MobileChecks {
         require(!g.needsKey(13900000) && !g.decoderStuck(13900000),"short spike on slow decoder");
         require(g.needsKey(14700000) && !g.confirmStall(14700000) && g.confirmStall(15800000),"persistent slow decoder still restarts");
     }
+    // A scrolling source with two receipt streams, no packet loss, optional
+    // jitter and a finite decoder service rate. Drain and check every picture.
+    static int transit(int fps,int acceptedUs,int shownUs,boolean expectFast){
+        return transit(fps,acceptedUs,shownUs,expectFast,0,1,0);
+    }
+    static int transit(int fps,int acceptedUs,int shownUs,boolean expectFast,int jitter,int serviceUs,int seed){
+        FrameGate gate=new FrameGate();gate.reset(fps);
+        ArrayDeque<long[]> received=new ArrayDeque<>(),shown=new ArrayDeque<>();
+        Random rnd=new Random(seed);
+        int sent=0,max=0,high=0,total=0,complete=0;
+        long epoch=4000000,rx=epoch,display=epoch;
+        for(int i=0;i<=fps*11;i++){
+            boolean drain=i==fps*11;
+            long at=drain?Long.MAX_VALUE:epoch+i*1000000L/fps;
+            while(!received.isEmpty() && received.peek()[1]<=at){
+                long[] t=received.remove();
+                require(gate.acknowledge(t[0],t[1]),"in-order delayed input");
+            }
+            while(!shown.isEmpty() && shown.peek()[1]<=at){
+                long[] t=shown.remove();
+                require(gate.presented(t[0],t[1]),"in-order delayed display");complete++;
+            }
+            if(drain)break;
+            int delta=rnd.nextInt(jitter*2+1)-jitter;
+            if(!gate.full() && gate.reserve(at)){
+                require(gate.encoded(at,at+1000)!=null,"encoded for round trip");
+                rx=Math.max(rx+1,at+acceptedUs+delta);
+                display=Math.max(display+serviceUs,at+shownUs+delta);
+                received.add(new long[]{at,rx});shown.add(new long[]{at,display});total++;
+                if(i>=fps)sent++;
+            }
+            high=Math.max(high,gate.sending());max=Math.max(max,gate.pending());
+        }
+        require(complete==total && gate.pending()==0 && received.isEmpty() && shown.isEmpty(),"no silent losses");
+        if(jitter==0)System.out.printf(Locale.US,"pipeline target=%d inputRT=%d ms displayRT=%d ms accepted=%.1f/s max=%d/%d%n",fps,acceptedUs/1000,shownUs/1000,sent/10.0,high,max);
+        require(max<=16 && high<=12,"bounded in-flight data");
+        if(expectFast)require(sent>=fps*10*.975,"recover source cadence");
+        return sent;
+    }
     static void pace(){
         for(int peak:new int[]{60,75,90,120,144,165,239,240}){
             int[] order=Quality.order(peak);
@@ -303,6 +344,9 @@ public final class MobileChecks {
             require(q.negotiate(peak,0,0)==peak,"legacy capability");
         }
         MobilePace m=new MobilePace();
+        m.reset(120,18000000);
+        for(int i=1;i<=12;i++)m.feedback(i*1000L,240,120,119,118,24,64,false,8);
+        require(m.rate()==120 && m.bits()==18000000,"stable transit at full frame rate is not backlog");
         m.reset(120,18000000);
         for(int i=1;i<=4;i++){
             m.input(1000*i);m.backlog(1000*i,120000,190000);
@@ -395,7 +439,86 @@ public final class MobileChecks {
         require(!check.status(7300).contains("通过"),"ordinary playback cannot pass self-test");
         System.out.println("PASS partial PCM, dual rate mono/stereo, signal vs silence vs interrupted capture and two-tone validation");
     }
+    private static void hints(){
+        String[] names={"显示模式","临时降帧","协商结果","编解码配置","手机采集约 60","编码低于","接收低于","解码低于","画面被合并"};
+        for(int j=0;j<names.length;j++){
+            RateHint h=new RateHint();
+            int t=j<4?60:120,c=(j==2||j==3)?60:120,n=j==2?60:120,hz=j==0?60:240;
+            for(int i=1;i<=3;i++){
+                String s=h.observe(i*1000L,120,t,c,n,hz,j==4?60:120,j==5?60:120,j==6?60:120,j==7?60:120,j==8?60:120);
+                require(i==3?s.contains(names[j]):s.isEmpty(),"persistent frame limit "+names[j]+" got "+s);
+            }
+            require(h.observe(4000,120,t,c,n,hz,0,0,0,0,0).isEmpty(),"idle");
+            require(h.observe(5000,120,t,c,n,hz,120,120,120,120,120).isEmpty(),"ignore first sample after idle");
+        }
+        RateHint healthy=new RateHint();
+        for(int i=0;i<8;i++)require(healthy.observe(i*1000L,120,120,120,120,240,119,114,-1,-1,113).isEmpty(),"legacy data");
+    }
+    private static void interpolation(){
+        MotionHealth h=new MotionHealth();
+        require(!h.stalled(5000),"static page cannot time out");
+        h.queued(5100);h.queued(6100);
+        require(!h.stalled(6899) && h.stalled(6900),"a stalled renderer must release even the first picture");
+        h.swapped();
+        require(!h.stalled(12000),"completed frame stops watchdog");
+        for(int i=0;i<10;i++)require(!h.starved(120,60,0,60),"never require more originals than refreshes");
+        require(!h.starved(120,150,100,240) && !h.starved(120,150,100,240),"ignore short jitter");
+        require(!h.starved(120,220,105,240),"good interval resets overload");
+        require(!h.starved(60,180,150,240) && !h.starved(60,180,150,240) && h.starved(60,180,150,240),
+            "extra frames cannot disguise dropped originals");
+        Quality hd=Quality.get(7);
+        require(hd.negotiate(120,240,60,true)==120,"new HD receiver tries above conservative declaration");
+        require(hd.negotiate(120,240,60,false)==60,"legacy peer cannot reject a trial");
+        require(hd.negotiate(120,60,120,true)==60,"respect display");
+        require(hd.negotiate(120,0,60,true)==60,"unknown display");
+        require(hd.negotiate(120,240,30,true)==30,"preserve slow codec limit");
+        require(hd.negotiate(60,240,120,true)==60,"respect phone limit");
+        for(int display:new int[]{60,90,120,144,240,360}){
+            for(int fps:new int[]{24,30,60,90,120,144,240}){
+                MotionCadence p=new MotionCadence();
+                long start=1000000000L;
+                require(p.begin(1000000,start,display)==1,"first image cannot be interpolated");
+                int outputs=0;
+                for(int i=1;i<=fps*8;i++){
+                    long t=Math.round(i*1e6/fps);
+                    long now=start+t*1000;
+                    p.evaluate(now);
+                    int count=p.begin(1000000+t,now,display);
+                    require(count>=1 && count<=10 && p.target()==Math.min(display,240),"bounded motion");
+                    require(p.at(1)>=now && p.at(1)<=now+p.period(),"no unbounded delay");
+                    for(int j=1;j<=count;j++){
+                        require(p.due(j,p.at(j))==j,"on-time slot");
+                        p.swapped(p.at(j),900000);
+                    }
+                    outputs+=count;
+                }
+                int expected=Math.max(fps,Math.min(display,240))*8;
+                require(Math.abs(outputs-expected)<=1,"accumulated cadence "+fps+" -> "+display+" got "+outputs+" want "+expected);
+            }
+        }
+        MotionCadence p=new MotionCadence();
+        long now=1000000000L;
+        p.begin(1000000,now,240);
+        require(p.begin(1016667,now+=16667000,240)==4,"60 to 240");
+        require(p.due(1,p.at(3))==3 && p.due(2,p.at(4)+1000000000L)==4,"skip expired slots");
+        require(p.begin(1025000,now+=8333000,240)==2,"120 to 240");
+        require(p.begin(1025000,now+=8333000,240)==1,"duplicate stamp");
+        require(p.begin(1033333,now+=800000000,240)==1,"late burst");
+        require(p.begin(1200000,now+=8333000,240)==1,"static gap");
+        require(p.begin(1216667,now+=16667000,60)==1 && p.target()==60,"changed display");
+        require(p.begin(1233333,now+=16666000,0)==1 && p.target()==0,"no inferred refresh");
+        p.begin(1250000,now+=16667000,240);p.evaluate(now);
+        for(int i=1;i<=14;i++){
+            for(int q=0;q<45;q++)p.swapped(now,1000000L);
+            if(i<=4)p.missed(20);
+            now+=1000000000L;
+            p.evaluate(now);p.begin(now/1000,now,240);
+            require(p.target()==(i<2?240:i<4?120:i<9?60:i<14?120:240),"fallback and recovery "+i);
+        }
+        System.out.println("PASS 24..240 fps motion cadence, 60..360 Hz cap, late, pause, display and load recovery");
+    }
     public static void main(String[] args)throws Exception{
+        hints();interpolation();
         require(Quality.preferred(120)==7 && Quality.count(120)==8,"Xiaomi 14 presets");
         require(Quality.count(60)==6 && Quality.count(240)==10,"display caps");
         int[] portrait=Quality.get(6).size(1200,2670),wide=Quality.get(6).size(2670,1200);
@@ -410,6 +533,16 @@ public final class MobileChecks {
         require(w.room(15000,8)==0 && w.room(21000,6)==0 && w.room(27000,4)==0 && w.queuedLimit()==5,"restores short window");
         displayFit();outputClock();gate(60,2);gate(120,3);gate(240,4);media();sound();rtcSound();
         delivery();pace();audioMix();
+        for(int i=1;i<=5;i++){
+            transit(120,34000,64000,true,4500,1,i*773);
+            int decoding=transit(120,34000,64000,false,2500,16667,i*773);
+            require(decoding>=585 && decoding<=615,"no growth beyond decoder service rate");
+        }
+        transit(60,34000,64000,true);
+        transit(120,34000,64000,true);
+        transit(120,26000,49000,true);
+        transit(240,20000,33000,true);
+        transit(120,240000,300000,false);
         System.out.println("PASS "+checks+" checks");
     }
 }

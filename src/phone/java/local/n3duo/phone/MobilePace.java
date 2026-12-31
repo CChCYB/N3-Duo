@@ -56,7 +56,8 @@ final class MobilePace {
             }
         }else hzCount=0;
         boolean busy=input>=Math.min(18,Math.max(8,rate/3)) && encoded>=6;
-        boolean backed=waiting>=2 && receiptMs>=58;
+        boolean keepingUp=encoded>=Math.min(input,rate)*9/10 && displayed>=encoded*9/10;
+        boolean backed=!keepingUp && waiting>=2 && receiptMs>=58;
         boolean slow=receiptMs>85 || decodeMs>52 || backed ||
             (encoded>=18 && displayed>=0 && displayed*100<encoded*68 && (waiting>=2 || decodeMs>=22));
         if(soundLoss || busy && slow){
@@ -72,7 +73,7 @@ final class MobilePace {
                 }
                 bad=0;
             }
-        }else if(busy && receiptMs>=0 && receiptMs<=48 && decodeMs<32 && (displayed<0 || displayed*10>=encoded*8)){
+        }else if(busy && receiptMs>=0 && (receiptMs<=48 || keepingUp && receiptMs<=72) && decodeMs<32 && (displayed<0 || displayed*10>=encoded*8)){
             bad=0;good++;
             if(good%3==0)bits=Math.min(ceiling,bits+Math.max(1,ceiling/9));
             if(rate<limit() && good>=Math.max(5,boostWait) && input>=rate*7/10){

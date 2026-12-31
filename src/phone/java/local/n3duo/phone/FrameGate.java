@@ -10,7 +10,32 @@ final class FrameGate {
         long encoded;
         Draw(long time,boolean extra){stamp=time;repeat=extra;}
     }
-    private final Draw[] slots=new Draw[8];
+    // Size the flight window from a low percentile of recent receipts.
+    // Constant network transit is not decoder backlog. A burst of delayed
+    // ACKs must not inflate the window, or the queue would feed on itself.
+    private static final class Window {
+        final long[] samples=new long[12],scratch=new long[12];
+        int base,cap,current,count,shrinking;
+        void reset(int low,int high){base=current=low;cap=high;count=shrinking=0;}
+        void observe(long us,long step){
+            if(us<=0)return;
+            if(us>90000){current=base;count=shrinking=0;return;}
+            samples[count%samples.length]=us;count++;
+            if(count<8 || count%4!=0)return;
+            int n=Math.min(count,samples.length);
+            System.arraycopy(samples,0,scratch,0,n);
+            java.util.Arrays.sort(scratch,0,n);
+            // Cover ordinary jitter without following a growing decode
+            // queue. One burst can add at most half a frame to the estimate.
+            long stable=Math.min(scratch[n/3]+step/2,scratch[n*5/6]);
+            int want=Math.min(cap,Math.max(base,(int)((stable+step-1+Math.min(1400,step/6))/step)));
+            if(want>=current)shrinking=0;
+            if(want>current)current++;
+            else if(want<current && ++shrinking>=3){current--;shrinking=0;}
+        }
+    }
+    private final Window receiveWindow=new Window(),outputWindow=new Window();
+    private final Draw[] slots=new Draw[17];
     private long next,step,received,shown,latest,extra,lastOutput,suspectAt;
     private int count,limit,depth,tails;
     private long deliveryUs;
@@ -24,6 +49,8 @@ final class FrameGate {
         step=1000000L/Math.max(1,fps);next=0;
         limit=fps>120?4:fps>60?3:2;
         depth=fps>120?6:fps>60?4:3;
+        receiveWindow.reset(limit,Math.max(limit,Math.min(12,(fps*48+999)/1000)));
+        outputWindow.reset(depth,Math.max(depth,Math.min(16,(fps*67+999)/1000)));
     }
     int pending(){return count;}
     int sending(){
@@ -96,8 +123,14 @@ final class FrameGate {
         for(int i=0;i<count;i++)if(slots[i].stamp==stamp && slots[i].encoded>0)return i;
         return -1;
     }
-    boolean acknowledge(long stamp){
-        if(stamp<=received || index(stamp)<0)return false;
+    boolean acknowledge(long stamp){return acknowledge(stamp,stamp);}
+    boolean acknowledge(long stamp,long now){
+        if(stamp<=received || stamp>now)return false;
+        int i=index(stamp);
+        if(i<0)return false;
+        if(!slots[i].repeat){
+            receiveWindow.observe(now-stamp,step);limit=receiveWindow.current;
+        }
         received=stamp;suspectAt=0;return true;
     }
     boolean presented(long stamp,long now){
@@ -109,6 +142,11 @@ final class FrameGate {
         displayDelay=-1;
         for(int j=i;j>=0;j--)if(!slots[j].repeat){displayDelay=now-slots[j].stamp;break;}
         if(displayDelay>=0){
+            if(!slots[i].repeat){
+                outputWindow.observe(displayDelay,step);depth=outputWindow.current;
+                // Some peers send only a cumulative display receipt.
+                if(stamp>received){receiveWindow.observe(displayDelay,step);limit=receiveWindow.current;}
+            }
             long sample=Math.min(600000L,displayDelay);
             deliveryUs=deliveryUs==0?sample:(deliveryUs*3+sample)/4;
         }

@@ -44,7 +44,8 @@ final class FastCapture implements DisplayManager.DisplayListener {
     private GlRectDrawer drawer;
     private int textureId,rawW,rawH;
     private boolean hasImage,monitoring,triedSync;
-    private long openedAt,lastReopen,lastSync;
+    private long openedAt,lastReopen,lastSync,lastTextureStamp,lastTextureTime;
+    private int trialLimit;
     private int repeatFailures;
     volatile int bits,targetFps,inFlight,reopens;
     volatile long codecDrops,extras;
@@ -120,7 +121,7 @@ final class FastCapture implements DisplayManager.DisplayListener {
                 return;
             }
             if(restart && virtual!=null)virtual.setSurface(null);
-            hasImage=false;
+            hasImage=false;lastTextureStamp=lastTextureTime=0;
             texture.setDefaultBufferSize(width,height);
             if(screen!=null)screen.release();
             screen=new Surface(texture);
@@ -159,7 +160,14 @@ final class FastCapture implements DisplayManager.DisplayListener {
                 int h=aligned(size[1],Math.max(4,limits.getHeightAlignment()));
                 if(!limits.isSizeSupported(w,h))continue;
                 int max=Math.min(allowedFps,Math.min(q.fps,peak));
-                try{max=Math.min(max,(int)Math.round(limits.getSupportedFrameRatesFor(w,h).getUpper()));}
+                int reported=max;
+                try{
+                    reported=Math.min(max,(int)Math.round(limits.getSupportedFrameRatesFor(w,h).getUpper()));
+                    // A conservative hardware declaration can understate burst performance.
+                    // Bound the trial. A runtime error immediately restores the safe rate.
+                    max=Build.VERSION.SDK_INT>=29 && info.isHardwareAccelerated() && reported>=60?
+                        Math.min(max,reported*2):reported;
+                }
                 catch(IllegalArgumentException ignored){}
                 int earlier=0;
                 for(int target:new int[]{max,120,90,60,30}){
@@ -167,7 +175,8 @@ final class FastCapture implements DisplayManager.DisplayListener {
                     earlier=target;
                     // Vendor encoders sometimes reject optional tuning keys.
                     // Retry the same size and rate with the required fields only.
-                    for(int attempt=0;attempt<3;attempt++){
+                    for(int attempt=0;attempt<4;attempt++){
+                    if(attempt==1 && target<=60)continue;
                     int ceiling=limits.getBitrateRange().clamp(Math.max(2400000,(int)(q.bitrate*Math.sqrt(target/(double)q.fps))));
                     MediaCodec codec=null;
                     Surface producer=null;
@@ -175,15 +184,16 @@ final class FastCapture implements DisplayManager.DisplayListener {
                         MediaFormat f=MediaFormat.createVideoFormat("video/avc",w,h);
                         f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
                         f.setInteger(MediaFormat.KEY_FRAME_RATE,target);
-                        if(attempt<2)f.setInteger(MediaFormat.KEY_PRIORITY,0);
-                        if(attempt==0){
-                            f.setInteger(MediaFormat.KEY_OPERATING_RATE,target);
-                            if(Build.VERSION.SDK_INT>=26)f.setInteger(MediaFormat.KEY_LATENCY,0);
-                        }
+                        if(attempt<3)f.setInteger(MediaFormat.KEY_PRIORITY,0);
+                        // A device may support a high operating rate yet
+                        // reject zero-latency, CBR or no-B-frame requests.
+                        if(attempt<=1)f.setInteger(MediaFormat.KEY_OPERATING_RATE,target);
+                        if(attempt==0 && Build.VERSION.SDK_INT>=26)f.setInteger(MediaFormat.KEY_LATENCY,0);
+                        boolean tuned=attempt==0 || attempt==2;
                         f.setInteger(MediaFormat.KEY_BIT_RATE,ceiling);
                         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,2);
-                        if(attempt<2 && Build.VERSION.SDK_INT>=29)f.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
-                        if(attempt<2 && caps.getEncoderCapabilities().isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR))
+                        if(tuned && Build.VERSION.SDK_INT>=29)f.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
+                        if(tuned && caps.getEncoderCapabilities().isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR))
                             f.setInteger(MediaFormat.KEY_BITRATE_MODE,MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
                         codec=MediaCodec.createByCodecName(info.getName());
                         codec.setCallback(callbacks,handler);
@@ -191,6 +201,7 @@ final class FastCapture implements DisplayManager.DisplayListener {
                         producer=codec.createInputSurface();
                         codec.start();
                         width=w;height=h;fps=target;
+                        trialLimit=target>reported?reported:0;
                         bits=ceiling;
                         encoder=codec;input=producer;
                         return true;
@@ -209,7 +220,11 @@ final class FastCapture implements DisplayManager.DisplayListener {
         if(closed || st!=texture || encoder==null)return;
         try{
             st.updateTexImage();
-            hasImage=true;frames++;pace.input(SystemClock.elapsedRealtime());
+            long stamp=st.getTimestamp(),now=SystemClock.elapsedRealtime();
+            // Bursts of callbacks can all latch the same newest buffer.
+            if(hasImage && stamp>0 && stamp==lastTextureStamp && now-lastTextureTime<100)return;
+            lastTextureStamp=stamp;lastTextureTime=now;
+            hasImage=true;frames++;pace.input(now);
             if(waiting)replaced++;
             waiting=true;
             if(!scheduled)submit();
@@ -236,7 +251,7 @@ final class FastCapture implements DisplayManager.DisplayListener {
         if(closed || handler==null)return;
         handler.post(()->{
             if(closed)return;
-            boolean changed=output?gate.presented(stamp,now):gate.acknowledge(stamp);
+            boolean changed=output?gate.presented(stamp,now):gate.acknowledge(stamp,now);
             if(!changed)return;
             if(output){
                 presented=true;repeatFailures=0;triedSync=false;
@@ -352,7 +367,10 @@ final class FastCapture implements DisplayManager.DisplayListener {
             finally{try{codec.releaseOutputBuffer(index,false);}catch(RuntimeException ignored){}}
         }
         public void onError(MediaCodec codec,MediaCodec.CodecException error){
-            if(!closed && codec==encoder)problem(error);
+            if(closed || codec!=encoder)return;
+            if(trialLimit>0){
+                allowedFps=trialLimit;trialLimit=0;configure(rawW,rawH,true);
+            }else problem(error);
         }
     };
     private void problem(Throwable e){

@@ -46,6 +46,11 @@ if($Target -ne 'pc') {
             Get-ChildItem "$rtc\jni\$abi" -Filter '*.so' | ForEach-Object {Add-ApkItem $_.FullName "lib/$abi/$($_.Name)"}
         }
         Add-ApkItem "$PSScriptRoot\NOTICE.txt" 'assets/NOTICE.txt'
+        if($Target -ne 'phone'){
+            foreach($file in 'plane.vert','sample.frag','external.frag','axis.frag','winner.frag','reduce.frag','estimate.frag','between.frag'){
+                Add-ApkItem "$PSScriptRoot\android\motion\$file" "assets/motion/$file"
+            }
+        }
         if($Target -eq 'phone'){
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk,"$PSScriptRoot\motion-4k24.mp4",'assets/motion.mp4',[IO.Compression.CompressionLevel]::NoCompression) | Out-Null
         }

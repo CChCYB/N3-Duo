@@ -28,7 +28,8 @@ final class AvcOutput {
     volatile int operatingFps;
     private int requestedFps;
     private final OutputClock clock=new OutputClock();
-    AvcOutput(DirectReceiver sink){receiver=sink;}
+    private final boolean interpolated;
+    AvcOutput(DirectReceiver sink,boolean motion){receiver=sink;interpolated=motion;}
     // Advertise high-profile 4K only if a hardware decoder reports this
     // size and rate. Runtime feedback is still needed for sustained load.
     private static boolean uhdDecoder(MediaCodecInfo i,MediaCodecInfo.CodecCapabilities caps,int fps){
@@ -166,7 +167,7 @@ final class AvcOutput {
                 int originals=0,queued;
                 synchronized(submitted){queued=submitted.size();}
                 long period=OutputClock.interval(requestedFps,receiver.outputHz());
-                boolean merge=clock.merge(System.nanoTime(),period,queued);
+                boolean merge=interpolated?queued>=7:clock.merge(System.nanoTime(),period,queued);
                 for(int n=0;merge && n<3 && !closed;n++){
                     int newer=codec.dequeueOutputBuffer(info,0);
                     if(newer<0)break;
@@ -177,12 +178,17 @@ final class AvcOutput {
                     }
                     current=newer;stamp=info.presentationTimeUs;skipped++;
                 }
-                // Sender PTS is a phone clock token. Do not let SurfaceFlinger
-                // schedule a frame against an unrelated device's uptime.
-                if(closed)codec.releaseOutputBuffer(current,false);
-                else codec.releaseOutputBuffer(current,clock.release(System.nanoTime(),period));
                 Submission start;
                 synchronized(submitted){start=submitted.remove(stamp);}
+                // Direct SurfaceView timestamps use the projector clock. The
+                // offscreen consumer uses only differences between input PTS.
+                boolean copy=start!=null && start.repeat && originals==0;
+                if(closed || interpolated && copy)codec.releaseOutputBuffer(current,false);
+                else if(interpolated){
+                    receiver.beforeSwap();
+                    codec.releaseOutputBuffer(current,true);
+                }
+                else codec.releaseOutputBuffer(current,clock.release(System.nanoTime(),period));
                 if(!closed && stamp>0){
                     shown=true;
                     // If the decoder released a newer copy while discarding

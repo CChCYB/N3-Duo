@@ -173,6 +173,9 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         panel.fps=data.optDouble("fps",0);
         panel.received=data.optDouble("inputFps",-1);
         panel.decoded=data.optDouble("decodedFps",-1);
+        panel.motion=data.optInt("motionState",-1);
+        panel.output=data.optDouble("outputFps",0);
+        panel.extra=data.optDouble("extraFps",0);
         try{data.put("meter",panel.meter);}catch(Exception ignored){}
         if(panel.info||panel.meter)panel.invalidate();
     }
@@ -217,11 +220,12 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         private final Typeface heavy=Typeface.create("sans-serif",Typeface.BOLD);
         private final Typeface regular=Typeface.create("sans-serif",Typeface.NORMAL);
         boolean error,connecting,playing,info,meter;
-        double hz,fps,received=-1,decoded=-1;
+        double hz,fps,received=-1,decoded=-1,output,extra;
+        int motion=-1;
         String note,ip,code,stats,display="";
         Panel(Context c) {super(c);reset();}
         void reset() {
-            error=connecting=playing=info=meter=false;hz=fps=0;received=decoded=-1;
+            error=connecting=playing=info=meter=false;hz=fps=extra=output=0;received=decoded=-1;motion=-1;
             note="正在准备接收";ip="—";code="····  ····";stats="";invalidate();
         }
         private void rect(Canvas c,float x,float y,float w,float h,float r,int color){
@@ -258,14 +262,18 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
                 if(meter){
                     int y=info?117:35;
                     boolean detailed=received>=0&&decoded>=0;
-                    int h=detailed?145:84;
+                    int h=detailed?motion<0?145:motion==1?205:175:84;
                     rect(c,982,y,248,h,14,0xe6091924);
                     rect(c,998,y+16,4,h-32,2,ACCENT);
                     rate(c,"显示",hz,y+33,true);
                     if(detailed){
                         rate(c,"接收",received,y+63,false);
                         rate(c,"解码",decoded,y+93,false);
-                        rate(c,"提交",fps,y+123,false);
+                        rate(c,motion==1?"原始":"提交",fps,y+123,false);
+                        if(motion==1){
+                            rate(c,"补帧",extra,y+153,false);
+                            rate(c,"输出",output,y+183,false);
+                        }else if(motion>=0)label(c,motion==2?"已回退原生直连":"正在准备运动补帧",1015,y+153,17,MUTED,false);
                     }else rate(c,"解码",fps,y+64,false);
                 }
                 c.restore();return;

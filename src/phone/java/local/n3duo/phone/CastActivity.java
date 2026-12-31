@@ -25,7 +25,8 @@ public final class CastActivity extends Activity implements CastService.Observer
     private ScrollView scroll;
     private LinearLayout page,form,selector,live;
     private TextView tip,search,primary,soundHelp,qualityBtn,headline,readout,foot,testAudio;
-    private Switch audio,meter;
+    private Switch audio,meter,motion;
+    private TextView motionHelp;
     private TextView refresh,systemLink,copyStats;
     private LinearLayout extraTools;
     private boolean openWhenStopped;
@@ -138,7 +139,15 @@ public final class CastActivity extends Activity implements CastService.Observer
         if(quality<0 || quality>=Quality.count(peak))quality=Quality.preferred(peak);
         qualityBtn=line(opts,"",15,TEXT,0,true);qualityBtn.setGravity(Gravity.CENTER_VERTICAL);
         qualityBtn.setMinHeight(dp(39));qualityBtn.setBackground(button(CARD,6));
-        qualityBtn.setOnClickListener(v->chooseQuality());showQuality();
+        qualityBtn.setOnClickListener(v->chooseQuality());
+        motion=add(opts,new Switch(this),-1,-2,6,0);
+        motion.setText("运动补帧 · 最高 240 帧");motion.setTextColor(TEXT);motion.setTextSize(15);
+        motion.setMinHeight(dp(40));motion.setSwitchPadding(dp(10));
+        motion.setChecked(pref().getBoolean("motion161",true));
+        motion.setOnCheckedChangeListener((v,enabled)->{
+            pref().edit().putBoolean("motion161",enabled).apply();showQuality();
+        });
+        motionHelp=line(opts,"",13,MUTED,1,false);showQuality();
         add(opts,new View(this),-1,1,7,0).setBackgroundColor(BORDER);
         audio=add(opts,new Switch(this),-1,-2,8,0);
         audio.setText("共享设备内部声音");audio.setTextColor(TEXT);audio.setTextSize(15);
@@ -349,7 +358,17 @@ public final class CastActivity extends Activity implements CastService.Observer
             quality=order[n];showQuality();pref().edit().putInt("profile12",quality).apply();d.dismiss();
         }).setNegativeButton("取消",null).show();
     }
-    private void showQuality(){qualityBtn.setText(Quality.get(quality).label(peak)+"     ›");}
+    private void showQuality(){
+        Quality q=Quality.get(quality);
+        motion.setVisibility(q.direct?View.VISIBLE:View.GONE);
+        motionHelp.setVisibility(q.direct?View.VISIBLE:View.GONE);
+        boolean enabled=q.direct && motion.isChecked();
+        String label=q.label(peak);
+        if(enabled)label=label.replace("低延迟","采集上限");
+        qualityBtn.setText(label+"     ›");
+        motionHelp.setText(enabled?"投影端生成中间帧，随屏幕刷新率和性能调整。玩游戏可关闭以降低延迟。":
+            "原生低延迟直连，只显示手机传来的画面。");
+    }
     private void audioHelp(){
         soundHelp.setText(Build.VERSION.SDK_INT<29?"内部声音需要安卓 10 或更高版本":audio.isChecked()?
             "只传允许内录的声音，不开麦克风。手机仍会出声。连接后可做内录自检。":"打开后可在投影端听到允许内录的应用声音。");
@@ -436,6 +455,7 @@ public final class CastActivity extends Activity implements CastService.Observer
         String address=ip.getText().toString();
         Intent start=new Intent(this,CastService.class).setAction(CastService.CAST)
             .putExtra("data",data).putExtra("ip",address).putExtra("quality",quality)
+            .putExtra("motion",Quality.get(quality).direct && motion.isChecked())
             .putExtra("audio",audio.isChecked()).putExtra("code",pin.getText().toString());
         pin.setText("");pref().edit().putString("ip",address).apply();
         try{

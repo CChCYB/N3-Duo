@@ -32,6 +32,17 @@ try{
   assert(await page.isVisible('#mobileHelp'));
   await paste(sample(120,120,120,120,119));
   assert.match(await page.innerText('#headline'),/手机目标/);
+  const smooth=(n,added,total,limit)=>sample(n,n,n,n,n)+'\n补帧 +'+added+'  ·  合计输出 '+total+'  ·  上限 '+limit+' 帧/秒';
+  await paste(smooth(60,178.3,238.2,240));
+  assert.deepEqual(await values(),[240,120,60,60,60,60,60]);
+  assert.match(await page.innerText('#headline'),/采集偏低/);
+  assert.match(await page.innerText('#motionStats'),/238.2.*178.3/);
+  await paste('手机直连 切回前 '+smooth(120,0,119,120)+' 当前 '+smooth(60,180,240,240));
+  assert.match(await page.innerText('#motionStats'),/119.*调至 120/);
+  await paste(sample(120,120,120,120,119)+' 已切回原生直连');
+  assert.match(await page.innerText('#motionStats'),/回退原生/);
+  await paste(sample(120,120,120,120,119));
+  assert(!(await page.isVisible('#motionStats')));
   await paste('手机直连 采集 33 编码 31 待回执 0');
   assert.match(await page.innerText('#bad'),/未识别/);
   assert.deepEqual(await values(),[240,120,120,120,120,120,119]);

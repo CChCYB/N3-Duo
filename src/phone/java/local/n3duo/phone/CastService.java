@@ -113,7 +113,7 @@ public final class CastService extends Service {
                 String code=i.getStringExtra("code");
                 if(quality.direct){
                     directSession=true;
-                    direct=new Direct(this,lan,target,code,quality,audio,projection);
+                    direct=new Direct(this,lan,target,code,quality,audio,projection,i.getBooleanExtra("motion",false));
                     direct.start();
                 }else compatible(lan,target,code,quality,audio);
             }

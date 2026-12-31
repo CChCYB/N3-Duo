@@ -39,6 +39,9 @@ final class ScreenMode implements SurfaceHolder.Callback {
             }
         }catch(Exception ignored){}
     }
+    float currentHz(){
+        try{return display().getRefreshRate();}catch(RuntimeException ignored){return 0;}
+    }
     String summary(){
         try{
             Display d=display();
@@ -53,7 +56,7 @@ final class ScreenMode implements SurfaceHolder.Callback {
             obj.put("hz",Math.round(hz*10)/10.0);
             obj.put("maxHz",Math.round(fastest(d.getSupportedModes())*10)/10.0);
             obj.put("displayMode",String.format(Locale.US,"%d × %d / %.1f Hz",width(now),height(now),hz));
-            obj.put("requestedHz",requested);
+            obj.put("requestedHz",requested).put("modeHz",now.getRefreshRate());
         }catch(Exception ignored){}
     }
     void request(int w,int h,int fps){
