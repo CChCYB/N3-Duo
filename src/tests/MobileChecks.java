@@ -9,6 +9,7 @@ import local.n3duo.receiver.DisplayFit;
 import local.n3duo.receiver.MotionCadence;
 import local.n3duo.receiver.MotionHealth;
 import local.n3duo.receiver.MotionStats;
+import local.n3duo.receiver.PresentTrace;
 
 /** Deterministic host checks. No Android device or network is contacted. */
 public final class MobileChecks {
@@ -484,7 +485,7 @@ public final class MobileChecks {
         long[] stamp=new long[sent+1],arrive=new long[sent+1];
         for(int i=0;i<=sent;i++){
             stamp[i]=1000000L+Math.round(i*1e6/fps)+random.nextInt(2401)-1200;
-            arrive[i]=stamp[i]*1000+12000000+random.nextInt(2*jitterNs+1)-jitterNs;
+            arrive[i]=Math.max(i==0?0:arrive[i-1]+650000L,stamp[i]*1000+12000000+random.nextInt(2*jitterNs+1)-jitterNs);
         }
         // Unknown refresh phase. A pair of submissions that lands in
         // the same ideal display interval can represent at most one new
@@ -502,14 +503,15 @@ public final class MobileChecks {
             for(int next=1;next<=slots;next++){
                 long lead=p.lead(next);
                 long wake=Math.max(free,p.at(next)-lead+random.nextInt(750001));
-                if(wake>=arrive[i+1]){
+                if(wake>=arrive[i+1] && !(next==1 && wake<=free+700000) &&
+                   (!p.finish(next,Math.max(arrive[i+1],free)) || i+2<=sent && wake>=arrive[i+2])){
                     p.missed(slots-next+1);break;
                 }
                 int index=p.due(next,wake);
                 p.missed(index-next);next=index;
                 long deadline=Math.max(p.at(next),wake);
                 free=wake+450000;
-                p.swapped(deadline,free-(next==1?time:wake));
+                p.swapped(deadline,450000+(next==1?700000:0));
                 submitted++;
                 for(int phase=0;phase<phases;phase++){
                     long slot=(Math.max(deadline,free)+Math.round(phase*1e9/240/phases))/4166667L;
@@ -527,10 +529,11 @@ public final class MobileChecks {
             "model jitter=%d src=%d seed=%d original=%d/%d submits=%d/2880 slots/s=%.1f mean=%.2f max=%.2f ms%n",
             jitterNs,fps,seed,originals,sent,submitted,unique/(12.0*phases),sum/1e6/Math.max(1,originals),peak/1e6);
         boolean rough=jitterNs>1600000;
-        require(originals*100>=sent*(rough?98:99),"jitter must not cancel real endpoints");
-        require(submitted>=2880*.98,"sustained synthesis near the 240 Hz ceiling under mild jitter");
-        require(unique>=(rough?224:234)*12*phases,"avoid bunching submissions into the same refresh");
-        require(peak<=1000000000L/fps+1000000L,"bounded presentation wait under jitter");
+        require(originals==sent,"no lost endpoints across these bounded jitter traces");
+        require(submitted>=2875,"only the initial frame needs a previous image");
+        require(unique>=239*12*phases,"preserve refresh opportunities at all tested phases");
+        require(sum/(double)originals<=1000000000L/fps+(rough?1900000L:300000L),"mean wait stays close to one source period");
+        require(peak<=1000000000L/fps+8200000L,"peak wait bounded to one source frame plus two display ticks");
     }
     private static void interpolation(){
         MotionStats stats=new MotionStats();
@@ -577,7 +580,9 @@ public final class MobileChecks {
                     p.evaluate(now);
                     int count=p.begin(1000000+t,now,display);
                     require(count>=1 && count<=10 && p.target()==Math.min(display,240),"bounded motion");
-                    require(p.at(1)>=now && p.at(1)<=now+p.period(),"no unbounded delay");
+                    // A fractional ratio (e.g. 8/3) alternates group lengths.
+                    long room=p.target()%fps==0?p.period()+2000L:Math.min(2*p.period(),7800000L);
+                    require(p.at(1)>=now && p.at(1)<=now+room,"no unbounded delay: "+fps+"@"+display+" diff="+(p.at(1)-now)+" ns at "+i+" / "+p.period());
                     for(int j=1;j<=count;j++){
                         require(p.due(j,p.at(j))==j,"on-time slot");
                         p.swapped(p.at(j),900000);
@@ -595,15 +600,19 @@ public final class MobileChecks {
         require(p.lead(4)>p.lead(3) && p.lead(4)<p.period(),"give the endpoint a bounded head start");
         long firstTime=p.at(1);
         p.prepared(firstTime+2900000L);
-        require(p.at(1)==firstTime+900000L,"bound correction when preparation runs late");
+        require(p.at(1)==firstTime+3100000L,"bound correction when preparation runs late");
         p.prepared(firstTime+30000000L);
-        require(p.at(1)==firstTime+900000L,"very late rendering must skip overdue slots");
+        require(p.at(1)==firstTime+3100000L,"very late rendering must skip overdue slots");
         require(p.due(1,p.at(3))==3 && p.due(2,p.at(4)+1000000000L)==4,"skip expired slots");
+        require(!p.finish(1,now) && !p.finish(2,now) && !p.finish(4,p.at(4)-10000000),"do not retain a long or early sequence");
+        require(p.finish(3,p.at(4)-7800000) && p.finish(4,p.at(4)-4000000),"bound a pending callback to the last two display ticks");
+        require(!p.finish(4,p.at(4)+p.period()),"do not block new input for stale pictures");
         require(p.begin(1025000,now+=8333000,240)==2,"120 to 240");
         require(p.begin(1025000,now+=8333000,240)==1,"duplicate stamp");
         require(p.begin(1033333,now+=800000000,240)==1,"late burst");
         require(p.begin(1200000,now+=8333000,240)==1,"static gap");
         require(p.begin(1216667,now+=16667000,60)==1 && p.target()==60,"changed display");
+        require(!p.finish(1,now),"no pacing hold on 60 Hz");
         require(p.begin(1233333,now+=16666000,0)==1 && p.target()==0,"no inferred refresh");
         p.begin(1250000,now+=16667000,240);p.evaluate(now);
         for(int i=1;i<=27;i++){
@@ -664,7 +673,161 @@ public final class MobileChecks {
         require(responsive.size()==13 && responsive.original(3)==119 && responsive.total(3)==238,"chart shows actual submissions");
         require(gap.size()==0 && rotate.size()==0,"no misleading time series");
     }
+    private static SmoothRun sustained(int seconds,int fault){
+        SmoothRun run=new SmoothRun(1000,seconds*1000L);
+        for(int second=1;second<=seconds;second++){
+            int actual=fault==1?60:240;
+            boolean glitch=second==10;
+            int display=fault==6 && glitch?120:240;
+            int state=fault==7 && glitch?2:fault==12 && second==seconds?0:1;
+            int count=fault==9 && glitch?237:actual;
+            SmoothRun.Screen screen=fault==2 || (fault==8 && glitch)?null:
+                new SmoothRun.Screen(second+(fault==5 && second>10?1:0),1000,count,count/2,
+                    fault==3 && glitch?8.3:1000.0/actual,glitch && fault==4?1:0,
+                    glitch && fault==10?1:0,fault==11?120:display,display);
+            run.add(new SmoothRun.Sample(1000+second*1000L,1920,1080,display,120,240,120,state,240,24,screen));
+        }
+        return run;
+    }
+    private static void checkSustained(){
+        SmoothRun clean=sustained(60,0);
+        require(clean.size()==58 && clean.screen(0)==240 && clean.screen(57)==240,"one minute, omit settling samples");
+        String r=clean.report();
+        require(r.contains("本段系统呈现接近 240") && r.contains("13920") && r.contains("4.2 ms"),
+            "clean measured window, unique system presentations and worst interval");
+        require(sustained(15,0).report().contains("短测"),"do not extrapolate a short observation");
+        require(sustained(300,0).size()==298,"five-minute continuous test has enough storage");
+        for(int fault=1;fault<=11;fault++)
+            require(!sustained(60,fault).report().contains("本段系统呈现接近 240"),"never assert a clean trace under fault "+fault);
+        require(sustained(60,1).report().contains("60.0") && sustained(60,1).report().contains("16.7 ms"),
+            "distinguish a 60 Hz compositor from 240 application swaps");
+        require(sustained(60,2).report().contains("未提供") && sustained(60,2).screen(2)<0,
+            "unsupported timestamps are not submissions");
+        require(sustained(60,3).report().contains("8.3 ms"),"flag a gap between reads even at high average");
+        require(sustained(60,4).report().contains("丢弃 1") && sustained(60,10).report().contains("未确认 1"),
+            "dropped and unknown never blended");
+        require(sustained(60,5).report().contains("不完整") && sustained(60,8).report().contains("不完整"),
+            "never bridge missing reports");
+        require(!sustained(60,12).report().contains("未启动") && sustained(60,12).report().contains("中断"),"avoid false cold-start diagnosis after mode changes");
+        SmoothRun stage=new SmoothRun(0,SmoothRun.SUSTAINED);
+        for(int i=1;i<=60;i++){
+            SmoothRun.Screen p=new SmoothRun.Screen(i,1000,240,120,i==32?16.7:4.2,0,0,240,240);
+            p.spacing(240,i==32?2:0);
+            SmoothRun.Sample sample=new SmoothRun.Sample(i*1000,1920,1080,240,120,240,120,1,240,13,p);
+            sample.pipeline(119,118.5,117.1);
+            stage.add(sample);
+        }
+        String details=stage.report();
+        require(details.contains("编码 119.0") && details.contains("接收 118.5") && details.contains("解码 117.1"),"measure every stage during movement");
+        require(details.contains("长间隔 2 / 13920") && !details.contains("本段系统呈现接近 240"),"report rare gaps even at a high average");
+        require(sustained(60,11).report().contains("120.0 Hz"),"surface compositor can run below the requested rate");
+    }
+    static void reconnectBurst(){
+        for(int fps:new int[]{60,120}){
+            MotionCadence p=new MotionCadence();
+            long now=1000000000,stamp=1000000,step=1000000/fps;
+            p.begin(stamp,now,240);
+            require(p.begin(stamp+=step,now+=step*1000,240)==240/fps,"normal interpolation before a burst");
+            now+=32000000+step*1000;
+            require(p.begin(stamp+=step,now,240)==1 && p.at(1)==now,"submit first original immediately after a delivery gap");
+            require(p.begin(stamp+=step,now+=900000,240)==1,"stale packets cannot start a long interpolation sequence");
+            require(p.begin(stamp+=step,now+=step*1000,240)==240/fps,"normally spaced packet may resume immediately");
+            now+=35000000;
+            require(p.begin(stamp+=35000,now,240)>1,"real slow source continues interpolating");
+            require(p.begin(stamp+=step,now+=5400000,240)==240/fps,"bounded recovery window expires");
+            p.begin(stamp+=step,now+=step*1000,240,false);
+            require(!p.finish(p.slots(),now),"no extra wait when EGL scheduling is unavailable");
+        }
+    }
+    static void displayPressure(){
+        MotionHealth h=new MotionHealth();
+        for(int j=0;j<12;j++)h.observe(240,240,120,240,190,10,40);
+        require(!h.light() && h.limit()==0,"incomplete feedback cannot prove a render bottleneck");
+        h.observe(240,240,120,240,221,19,0);
+        require(!h.light(),"one bad interval does not change filter quality");
+        h.observe(240,240,120,240,222,18,0);
+        require(h.light() && h.limit()==0,"prefer a cheaper filter to lowering the requested rate");
+        for(int j=0;j<10;j++)h.observe(240,240,120,240,240,0,0);
+        require(!h.light(),"restore normal quality after healthy presentation");
+        // A slow compositor must be confirmed both by scan-out data and
+        // actual swap losses. Keep periodically probing the faster mode.
+        for(int j=0;j<10;j++)h.observe(240,240,120,120,237,3,0);
+        require(h.limit()==0,"a lone low composition estimate cannot override a working 240 Hz path");
+        for(int j=0;j<2;j++)h.observe(240,240,120,120,119,121,0);
+        require(h.limit()==0,"do not lock to a transient display cadence");
+        h.observe(240,240,120,120,119,121,0);
+        require(h.limit()==120,"confirmed 120 Hz compositor, avoid generating invisible frames");
+        h.observe(240,120,0,240,120,0,0);
+        require(h.limit()==0,"immediately follow higher composition rates");
+        for(int j=0;j<3;j++)h.observe(240,238,178,60,60,178,0);
+        require(h.limit()==60,"confirmed 60 Hz compositor");
+        for(int j=0;j<9;j++)h.observe(240,60,0,60,60,0,0);
+        require(h.limit()==0,"a stale reading must not pin a cap");
+        for(int j=0;j<3;j++)h.observe(240,238,178,60,60,178,0);
+        h.observe(120,120,60,60,60,60,0);
+        require(h.limit()==0,"reset at a physical mode change");
+        MotionCadence p=new MotionCadence();long now=1000000000L;
+        p.begin(1000000,now,240);p.evaluate(now);
+        for(int i=0;i<2;i++){
+            for(int j=0;j<229;j++)p.swapped(now,950000);
+            p.missed(11);now+=1000000000;p.evaluate(now);
+        }
+        require(p.light() && p.target()==240,"reduce GPU work before visibly missing one in five slots");
+        for(int i=0;i<12;i++){
+            for(int j=0;j<240;j++)p.swapped(now,950000);
+            now+=1000000000;p.evaluate(now);
+        }
+        require(!p.light(),"normal grid resumes once planning is healthy");
+    }
+    static void presentHistory(){
+        PresentTrace missing=new PresentTrace(null);
+        require(!missing.sample(1000).available,"absent display feedback must stay unknown");
+        final long step=4166667L;
+        PresentTrace t=new PresentTrace(id->{
+            if(id==55)return PresentTrace.INVALID;
+            if(id==70)return PresentTrace.PENDING;
+            if(id==80)return (id-1)*step;
+            return id*step;
+        });
+        for(long i=1;i<=244;i++)t.swapped(i,i%2==1);
+        PresentTrace.Sample s=t.sample(1000);
+        require(s.available && s.fps==237 && s.extras==119,"count only unique, confirmed presentations");
+        require(s.intervals==236 && s.late==3,"count confirmed long gaps independently of drops");
+        require(s.unknown==1 && s.dropped==2 && s.gapMs==8.3,"distinguish pending, discarded and duplicate presentations");
+        s=t.sample(1000);
+        require(s.fps==0 && s.unknown==0 && s.gapMs==0,"static screen has no new presentations");
+        PresentTrace delayed=new PresentTrace(id->1000000000+id*step);
+        for(int i=1;i<=12;i++)delayed.swapped(i,i%2==0,1000000000+i*step-(i==1?25000000:11000000));
+        PresentTrace.Sample lag=delayed.sample(1000);
+        require(lag.count==8 && lag.generated==4 && lag.latency==14.5 && lag.peak==25,"receiver callback to confirmed original only");
+        require(delayed.sample(1000).latency<0 && delayed.sample(1000).peak<0,"do not reuse old receiver lag");
+        PresentTrace pending=new PresentTrace(id->PresentTrace.PENDING);
+        for(int i=0;i<500;i++)pending.swapped(i,false);
+        require(!pending.sample(1000).available,"unresolved history cannot prove any presentation");
+        final int[] retry={0};
+        PresentTrace deferred=new PresentTrace(id->id==1 && ++retry[0]==1?PresentTrace.PENDING:id*step);
+        for(int i=1;i<=6;i++)deferred.swapped(i,false);
+        require(deferred.sample(1000).fps==2 && retry[0]==2,"retry pending history after another successful swap");
+        int[] slowFence={0};
+        PresentTrace fence=new PresentTrace(id->id==1 && ++slowFence[0]<4?PresentTrace.PENDING:id*step);
+        for(int i=1;i<=10;i++)fence.swapped(i,false);
+        PresentTrace.Sample recovered=fence.sample(1000);
+        require(recovered.unknown==0 && recovered.fps==6,"consume a late timestamp within the final history slot without waiting");
+        PresentTrace fast=new PresentTrace(id->id),tv=new PresentTrace(id->id);
+        for(int i=0;i<256;i++){
+            fast.charge(i%19==0?2700000:80000,240);
+            tv.charge(1300000,60);
+        }
+        require(fast.active() && tv.active(),"rare scheduling stalls, adapt query budget to refresh period");
+        for(int i=0;i<48;i++)fast.charge(1100000,240);
+        require(!fast.active(),"expensive timestamps must yield to actual projection");
+        PresentTrace full=new PresentTrace(id->1000000000L+id*step);
+        for(int i=1;i<=244;i++)full.swapped(i,i%2==0);
+        s=full.sample(1000);
+        require(s.available && s.fps==240 && s.extras==120 && s.gapMs==4.2 && s.unknown==0,"fully confirmed interval");
+    }
     public static void main(String[] args)throws Exception{
+        presentHistory();checkSustained();displayPressure();reconnectBurst();
         hints();interpolation();smoothSample();
         for(int seed=1;seed<=5;seed++)for(int jitter:new int[]{1600000,3200000}){
             jitteredMotion(120,seed,jitter);jitteredMotion(60,seed,jitter);

@@ -47,7 +47,7 @@ details{padding:12px 0 3px;border-top:1px solid var(--border);font-size:14px}sum
 <svg class="logo" viewBox="0 0 44 44" aria-hidden="true"><rect x="3" y="6" width="38" height="27" rx="7" fill="none" stroke="currentColor" stroke-width="3"/><path d="M10 20h5l4-8 5 15 4-7h6M15 39h14" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
 <h1>映页 · N3 帧率诊断</h1>
 </div>
-<small>1.6.2　离线使用 · 不连接设备</small>
+<small>1.6.3　离线使用 · 不连接设备</small>
 </header>
 <section class="panel">
 <div class="between"><h2>从哪一步开始掉帧？</h2>
@@ -162,7 +162,7 @@ function diagnose(v){
  return ['五个环节没有明显落差','如果操作仍有滞后，检查显示回执。交互时优先使用直连，系统投视频的分段缓存会增加等待时间。'];
 }
 function showMotion(part,values){
- const m=part.match(/补帧\s*\+([\d.]+)\s*·\s*合计输出\s*([\d.]+)\s*·\s*上限\s*(\d+)/);
+ const m=part.match(/补帧\s*\+([\d.]+)\s*·\s*合计(?:输出|提交)\s*([\d.]+)\s*·\s*上限\s*(\d+)/);
  const node=$('motionStats');
  if(m){
    const [extra,total,limit]=m.slice(1).map(Number);
@@ -170,7 +170,7 @@ function showMotion(part,values){
    const raw=part.match(/原图输出\s*(\d+(?:\.\d+)?)\s*帧/);
    const measured=raw?Number(raw[1]):-1;
    const original=measured>=0 && Math.abs(measured+extra-total)<.21?measured:Math.round((total-extra)*10)/10;
-   let note='投影应用共输出 '+total+' 帧/秒，其中补帧 '+extra+' 帧/秒，原图 '+original+' 帧/秒。';
+   let note='投影应用共提交 '+total+' 帧/秒，其中补帧 '+extra+' 帧/秒，原图 '+original+' 帧/秒。';
    if(known(values[6]) && values[6]>=20 && original<values[6]*.76)
      note+='渲染时跳过了部分原图，请检查投影负载或关闭补帧对照。';
    if(part.includes('轻量补帧'))note+='已启用轻量补帧，画面分辨率保持不变。';
@@ -181,6 +181,22 @@ function showMotion(part,values){
    else if(total<values[6]*.8)note+='投影渲染偏慢，可关闭补帧对比。';
    else if(extra===0)note+='当前未生成中间帧，请在连续运动时复测。';
    else note+='输出数含中间帧，不代表手机采集速度或实际亮屏次数。';
+   const present=part.match(/系统呈现 ([\d.]+) 帧\/秒\s*·\s*最大间隔 ([\d.]+) ms/);
+   const holes=part.match(/丢弃 (\d+)\s*·\s*未确认 (\d+)/);
+   const comp=part.match(/系统合成 ([\d.]+) Hz/);
+   if(present && +present[1]<=1000 && +present[2]<=86400000){
+     note+='系统呈现 '+present[1]+' 帧/秒，最大间隔 '+present[2]+' ms。';
+     if(holes)note+='丢弃 '+holes[1]+' 帧，未确认 '+holes[2]+' 帧。';
+     if(holes && +holes[2]>0)note+='未确认的帧可能已经显示，当前呈现率只算已确认部分。';
+     else if(total>=100 && +present[1]<total*.85)note+='提交后到显示之间有落差，请核对系统合成频率并复测。';
+     if(comp && +comp[1]<=1000)note+='系统合成 '+comp[1]+' Hz。';
+     if(comp && +comp[1]>=24 && +comp[1]<total*.8 && +present[1]<=+comp[1]*1.1 &&
+        (!holes || +holes[2]===0) && $('headline').textContent==='手机目标为 120 帧'){
+       $('headline').textContent='系统合成低于应用提交频率';
+       $('advice').textContent='这一轮系统按 '+comp[1]+' Hz 合成。请查看投影仪的显示模式，连续自检 60 秒再确认。';
+     }
+     note+=receiverDelay(part);
+   }else if(part.includes('系统呈现暂无读数'))note+='系统呈现暂无读数，无法据此判断实际显示速度。';
    node.textContent=note;
  }else if(part.includes('正在准备补帧') || part.includes('正在启动投影端补帧')){
    node.textContent='投影端正在准备补帧，此时可先显示收到的原图。';
@@ -194,18 +210,44 @@ function showMotion(part,values){
  if(render && Number(render[1])<=10000)node.textContent+='原图从进入渲染到提交平均用时 '+Number(render[1])+' ms，不含网络和投影显示耗时。';
  node.hidden=false;
 }
+function receiverDelay(part){
+ const m=part.match(/接收端原图呈现(?:平均)? ([\d.]+) ms\s*·\s*最慢 ([\d.]+) ms/);
+ return m && +m[1]<=+m[2] && +m[2]<30000?'接收端原图进入渲染到系统呈现平均 '+m[1]+' ms，最慢 '+m[2]+' ms。':'';
+}
+const trialHeader=/(?:^|\n)(15|60|300) 秒流畅度自检\s*/;
 function showTrial(text){
- const block=text.split('15 秒流畅度自检')[1];
+ const [,seconds,block]=text.split(trialHeader);
  if(!block)return;
- const sample=block.match(/(\d+) 次读数\s*投影应用输出中位数 (\d+(?:\.\d+)?) 帧\/秒\s*最低一轮 (\d+(?:\.\d+)?) 帧\/秒/);
+ const sample=block.match(/(\d+) 次读数\s*投影应用(?:输出|提交)中位数 (\d+(?:\.\d+)?) 帧\/秒\s*最低一轮 (\d+(?:\.\d+)?) 帧\/秒/);
  if(!sample)return;
  const [n,median,low]=sample.slice(1).map(Number);
- if(n<8 || n>30 || !(0<=low && low<=median && median<=1000))return;
+ if(n<8 || n>2*Number(seconds) || !(0<=low && low<=median && median<=1000))return;
  const node=$('smoothStats');
- node.textContent='15 秒流畅度自检共 '+n+' 次有效读数，应用输出中位数 '+median+' 帧/秒，最低一轮 '+low+' 帧/秒。';
+ node.textContent=seconds+' 秒流畅度自检共 '+n+' 次有效读数，应用提交中位数 '+median+' 帧/秒，最低一轮 '+low+' 帧/秒。';
+ const stages=block.match(/平均编码 ([\d.]+)\s*·\s*接收 ([\d.]+)\s*·\s*解码 ([\d.]+)/);
+ if(stages && stages.slice(1).every(x=>+x<=1000))
+   node.textContent+='本段平均编码 '+stages[1]+'、接收 '+stages[2]+'、解码 '+stages[3]+' 帧/秒。';
  const timing=block.match(/回执中位数 (\d{1,5}) ms\s*·\s*最高一轮 (\d{1,5}) ms/);
  if(timing && +timing[1]<=+timing[2] && +timing[2]<30000)
   node.textContent+='回执中位数 '+timing[1]+' ms，最高一轮 '+timing[2]+' ms。回执未计入补帧和投影显示时间。';
+ const screen=block.match(/系统呈现平均 ([\d.]+)\s*·\s*最低一轮 ([\d.]+) 帧\/秒\s*确认 (\d+) 帧（含补帧 (\d+)）\s*·\s*([\d.]+) 秒\s*最大间隔 ([\d.]+) ms\s*·\s*丢弃 (\d+)\s*·\s*未确认 (\d+)/);
+ if(screen){
+   const [mean,min,count,added,elapsed,gap,drops,unknown]=screen.slice(1).map(Number);
+   if(min<=mean && mean<=1000 && elapsed>0 && elapsed<=Number(seconds)+1 && added<=count && count<=elapsed*1001 && gap<=86400000){
+     node.textContent+='系统呈现平均 '+mean+' 帧/秒，最低一轮 '+min+' 帧/秒，确认 '+count+' 帧，含补帧 '+added+' 帧。最大间隔 '+gap+' ms，丢弃 '+drops+' 帧，未确认 '+unknown+' 帧。';
+     const gaps=block.match(/长间隔 (\d+) \/ (\d+) 次/);
+     if(gaps && +gaps[1]<=+gaps[2] && +gaps[2]<=count)
+       node.textContent+='长间隔 '+gaps[1]+' / '+gaps[2]+' 次，按超过 6.25 ms 统计。';
+     node.textContent+=receiverDelay(block);
+     const limit=block.match(/系统合成最低 ([\d.]+) Hz/);
+     if(limit && +limit[1]<=1000)node.textContent+='系统合成最低 '+limit[1]+' Hz。';
+     if(unknown || block.includes('呈现记录不完整'))node.textContent+='呈现记录不完整，无法确认稳定性。';
+     else if(block.includes('刷新率或补帧模式发生变化'))node.textContent+='中途刷新率或补帧模式发生变化。';
+     else if(gap>6.2 || drops>0 || min<238)node.textContent+='本段存在帧率下降或较长间隔。';
+     else if(block.includes('本段系统呈现接近 240') && mean>=239.5 && mean<=240.5 && +seconds>=60)
+       node.textContent+='本段系统呈现接近 240 帧/秒，含补帧，无法确认投影光学输出。';
+   }
+ }else if(block.includes('未提供呈现时间'))node.textContent+='本次自检未取得系统呈现时间。';
  node.hidden=false;
 }
 function refresh(){
@@ -236,7 +278,7 @@ $('paste').addEventListener('input',()=>{
    $('bad').textContent='兼容模式没有完整的五项读数。可手动填写已知项目，或改用低延迟直连。';return;
  }
  if(text.includes('手机直连') || text.includes('待回执')){
-   const readings=text.split('15 秒流畅度自检')[0];
+   const readings=text.split(trialHeader)[0];
    const part=readings.includes('切回前')?readings.split(/\s当前\s/)[0]:readings;
    const get=key=>{
      const m=part.match(new RegExp(key+'\\s*(\\d+(?:\\.\\d+)?)(?![.\\d])'));

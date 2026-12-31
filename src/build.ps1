@@ -42,7 +42,21 @@ if($Target -ne 'pc') {
         }
         Get-ChildItem "$work\dex" -Filter '*.dex' | ForEach-Object {Add-ApkItem $_.FullName $_.Name}
         $abis=if($TestBuild){@('x86_64')}else{@('arm64-v8a','armeabi-v7a')}
+        $ndk=if($env:ANDROID_NDK_HOME){$env:ANDROID_NDK_HOME}else{"$Tools\android-ndk-r28c"}
+        $clang=Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe'
+        $clock=$Target -ne 'phone' -and (Test-Path -LiteralPath $clang)
+        if($Target -ne 'phone' -and !$clock){Write-Warning 'No Android NDK. Display timestamps will be unavailable.'}
+        $targets=@{'arm64-v8a'='aarch64-linux-android23';'armeabi-v7a'='armv7a-linux-androideabi23';'x86_64'='x86_64-linux-android23'}
         foreach ($abi in $abis) {
+            if($clock){
+                $lib="$work\$abi-n3time.so"
+                $flags=@("--target=$($targets[$abi])",'-std=c11','-O2','-shared','-fPIC','-fvisibility=hidden',
+                    '-fstack-protector-strong','-Wall','-Wextra','-Werror','-s',
+                    '-Wl,-z,relro,-z,now,-z,max-page-size=16384,--no-undefined,--build-id=sha1,-soname,libn3time.so',
+                    "$PSScriptRoot\android\native\present.c",'-lEGL','-o',$lib)
+                Invoke-BuildTool $clang @flags
+                Add-ApkItem $lib "lib/$abi/libn3time.so"
+            }
             Get-ChildItem "$rtc\jni\$abi" -Filter '*.so' | ForEach-Object {Add-ApkItem $_.FullName "lib/$abi/$($_.Name)"}
         }
         Add-ApkItem "$PSScriptRoot\NOTICE.txt" 'assets/NOTICE.txt'

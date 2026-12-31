@@ -33,8 +33,8 @@ public final class CastService extends Service {
         long age=SystemClock.elapsedRealtime()-backgroundAt;
         String previous=backgroundAt>0 && age>=0 && age<30000 && !background.equals(reading)?
             "切回前（约 "+(age/1000)+" 秒前）\n"+background+"\n\n":"";
-        return "映页 1.6.2 · "+(directSession?"手机直连":"手机兼容")+"\n"+previous+"当前\n"+reading+
-            (smoothResult.isEmpty()?"":"\n\n15 秒流畅度自检\n"+smoothResult);
+        return "映页 1.6.3 · "+(directSession?"手机直连":"手机兼容")+"\n"+previous+"当前\n"+reading+
+            (smoothResult.isEmpty()?"":"\n\n"+smoothResult);
     }
     private Mirror mirror;
     private Direct direct;

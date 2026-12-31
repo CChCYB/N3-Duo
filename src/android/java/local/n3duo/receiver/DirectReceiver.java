@@ -32,6 +32,7 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
     private volatile MotionRenderer motion;
     private volatile boolean motionFailed;
     private volatile int motionGoal;
+    private long statsSequence;
     private final MotionStats submission=new MotionStats();
     private final AtomicBoolean playing=new AtomicBoolean();
     private void onPicture(){
@@ -303,8 +304,9 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
                 .put("inputFps",received).put("decodedFps",decoded)
                 .put("skippedFps",Math.max(0,Math.round((decoded-speed)*10.0)/10.0))
                 .put("framesDropped",drop.get()).put("decodeMs",delay);
-            display.describe(s);
-            activeHz=(float)s.optDouble("hz",0);
+            // Keep the driver's precision for pacing. JSON values are
+            // rounded for the on-screen meter and older senders.
+            activeHz=display.describe(s);
             if(wantMotion){
                 MotionRenderer renderer=motion;
                 MotionStats.Sample frames=submission.sample(elapsed);
@@ -314,6 +316,15 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
                 s.put("motionState",bypass?2:live?1:0).put("motionGoal",live?motionGoal:0)
                     .put("outputFps",bypass?speed:frames.total).put("extraFps",live?frames.extras:0)
                     .put("originalFps",bypass?speed:frames.endpoints).put("motionSkipped",frames.missed);
+                s.put("statsSeq",++statsSequence).put("statsMs",elapsed);
+                if(live){
+                    renderer.times.report(s,elapsed);
+                    renderer.health.observe(activeHz,frames.total,frames.extras,
+                        s.optDouble("compositorHz",0),s.optDouble("presentFps",-1),
+                        s.optInt("presentDrops",0),s.optInt("presentUnknown",-1));
+                    int limit=renderer.health.limit();
+                    if(limit>0)s.put("compositorLimit",limit);
+                }
                 if(frames.firstMs>=0)s.put("firstFrameMs",frames.firstMs);
                 if(frames.renderMs>=0)s.put("renderMs",frames.renderMs);
                 // A device can accept the shaders but still be unable to

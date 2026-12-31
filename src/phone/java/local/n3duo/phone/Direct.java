@@ -182,9 +182,10 @@ final class Direct {
             s.optDouble("inputFps",0),s.optDouble("decodedFps",0),fps);
         else detail+=String.format(Locale.CHINA,"\n投影输出 %.1f 帧/秒",fps);
         int state=s.optInt("motionState",0);
+        SmoothRun.Screen screen=null;
         if(wantMotion && !useMotion)detail+="\n更新投影端至 1.6.2 可用运动补帧";
         else if(useMotion){
-            if(state==1)detail+=String.format(Locale.CHINA,"\n补帧 +%.1f  ·  合计输出 %.1f  ·  上限 %d 帧/秒",
+            if(state==1)detail+=String.format(Locale.CHINA,"\n补帧 +%.1f  ·  合计提交 %.1f  ·  上限 %d 帧/秒",
                 s.optDouble("extraFps",0),s.optDouble("outputFps",0),s.optInt("motionGoal",0));
             else if(state==2)detail+="\n补帧负载过高或不兼容，已切回原生直连";
             else if(s.optBoolean("motionReady"))detail+="\n补帧已就绪，等待连续画面";
@@ -193,6 +194,26 @@ final class Direct {
                 detail+=String.format(Locale.CHINA,"\n原图输出 %.1f 帧/秒",s.optDouble("originalFps",0));
                 if(s.optBoolean("motionLight"))detail+="  ·  轻量补帧";
             }
+            if(state==1 && s.optBoolean("presentSupport")){
+                SmoothRun.Screen readout=new SmoothRun.Screen(s.optLong("statsSeq",-1),s.optLong("statsMs",-1),
+                    s.optInt("presentCount",-1),s.optInt("presentGenerated",-1),s.optDouble("presentGapMs",-1),
+                    s.optInt("presentDrops",-1),s.optInt("presentUnknown",-1),
+                    s.optDouble("compositorHz",0),s.optDouble("hz",0));
+                readout.spacing(s.optInt("presentIntervals",-1),s.optInt("presentLate",-1));
+                readout.receiverDelay(s.optDouble("presentDelayMs",-1),s.optDouble("presentPeakMs",-1));
+                if(readout.valid())screen=readout;
+            }
+            if(screen!=null){
+                detail+=String.format(Locale.CHINA,"\n系统呈现 %.1f 帧/秒  ·  最大间隔 %.1f ms",
+                    screen.rate(),screen.gap);
+                if(screen.lag>=0)detail+=String.format(Locale.CHINA,"\n接收端原图呈现 %.1f ms  ·  最慢 %.1f ms",screen.lag,screen.peak);
+                if(screen.drops>0 || screen.unknown>0)
+                    detail+="\n丢弃 "+screen.drops+"  ·  未确认 "+screen.unknown;
+            }else if(state==1)detail+=s.has("presentSupport")?"\n系统呈现暂无读数":"\n更新接收端可检测系统呈现帧率";
+            if(state==1 && s.optDouble("compositorHz",0)>0)
+                detail+=String.format(Locale.CHINA,"\n系统合成 %.1f Hz",s.optDouble("compositorHz"));
+            if(state==1 && s.optInt("compositorLimit",0)>0)
+                detail+="\n暂按合成频率 "+s.optInt("compositorLimit")+" Hz 提交，稍后重试";
             if(s.has("firstFrameMs")){
                 detail+="\n接收端首帧 "+s.optLong("firstFrameMs")+" ms";
                 if(s.has("renderMs"))detail+=String.format(Locale.CHINA,
@@ -201,9 +222,11 @@ final class Direct {
         }
         detail+=Mirror.refreshRate(s);
         int hz=(int)Math.round(s.optDouble("hz",0)),mode=(int)Math.round(s.optDouble("modeHz",0));
-        CastService.liveSample=new SmoothRun.Sample(now,s.optInt("width",0),s.optInt("height",0),hz,read,
+        SmoothRun.Sample sample=new SmoothRun.Sample(now,s.optInt("width",0),s.optInt("height",0),hz,read,
             useMotion?s.optDouble("outputFps",fps):fps,useMotion?s.optDouble("extraFps",0):0,
-            useMotion?state:-1,s.optInt("motionGoal",0),latency);
+            useMotion?state:-1,s.optInt("motionGoal",0),latency,screen);
+        sample.pipeline(sent,s.optDouble("inputFps",-1),s.optDouble("decodedFps",-1));
+        CastService.liveSample=sample;
         if(hz>0 && mode>=24 && mode<=1000 && Math.abs(mode-hz)>1)detail+="  ·  系统模式 "+mode+" Hz";
         if(c.virtualHz>0)detail+="  ·  录屏 "+c.virtualHz+" Hz";
         detail+="\n"+(latency>=0?"回执 "+latency+" ms":"等待新画面回执")+"  ·  合并 "+bypassed+" 帧";

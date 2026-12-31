@@ -30,7 +30,9 @@ void main(){
         gl_FragColor=vec4(128.0/255.0,128.0/255.0,0.0,0.0);return;
     }
     vec3 dominant=texture2D(pan,vec2(0.5)).rgb;
-    if(dominant.b>0.77){
+    // A successful global match has already returned with alpha 0.
+    // Its cost and the reference samples do not change during refinement.
+    if(stridePx>12.0 && dominant.b>0.77){
         vec2 global=floor(dominant.rg*255.0+0.5)-128.0;
         float match=cost(global);
         if(match<still*0.90+0.05){

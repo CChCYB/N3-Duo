@@ -42,6 +42,28 @@ try{
   assert.doesNotMatch(await page.innerText('#advice'),/开启运动补帧/);
   await paste(smooth(120,115.1,234.3,240)+'\n\n15 秒流畅度自检\n1920 × 1080  ·  240 Hz  ·  13 次读数\n投影应用输出中位数 236.6 帧/秒\n最低一轮 214.2 帧/秒\n平均采集 119.4  ·  原图 117.2  ·  补帧 118.8\n回执中位数 23 ms  ·  最高一轮 74 ms');
   assert.match(await page.textContent('#result'),/自检.*236.6.*214.2.*23 ms.*74 ms/);
+  const active=smooth(120,120,240,240).replace('合计输出','合计提交');
+  const receipt='\n系统呈现 116.4 帧/秒  ·  最大间隔 16.7 ms\n接收端原图呈现 15.2 ms  ·  最慢 34.1 ms\n丢弃 4  ·  未确认 6\n系统合成 120.0 Hz';
+  const longRun='\n\n60 秒流畅度自检\n1920 × 1080  ·  240 Hz  ·  58 次读数\n投影应用提交中位数 240.0 帧/秒\n最低一轮 218.4 帧/秒\n平均采集 119.9  ·  原图 119.6  ·  补帧 120.0\n系统呈现平均 225.7  ·  最低一轮 119.2 帧/秒\n确认 13091 帧（含补帧 6607） ·  58.0 秒\n最大间隔 20.8 ms  ·  丢弃 42  ·  未确认 32\n接收端原图呈现平均 14.5 ms  ·  最慢 42.3 ms\n系统合成最低 120.0 Hz\n呈现记录不完整，无法确认稳定性。';
+  await paste(active+receipt+longRun);
+  assert.deepEqual(await values(),[240,120,120,120,120,120,120]);
+  assert.match(await page.innerText('#motionStats'),/系统呈现.*116.4.*16.7.*未确认.*6/);
+  assert.match(await page.innerText('#motionStats'),/15.2.*34.1/);
+  assert.match(await page.innerText('#smoothStats'),/60 秒.*58 次.*225.7.*119.2.*20.8.*42.*32.*14.5.*42.3/);
+  assert.match(await page.innerText('#smoothStats'),/不完整/);
+  await paste(active+'\n系统呈现暂无读数'+longRun.replace('60 秒流畅度自检','300 秒流畅度自检').replace('58 次读数','298 次读数'));
+  assert.match(await page.innerText('#smoothStats'),/300 秒.*298 次/);
+  assert.match(await page.innerText('#motionStats'),/暂无读数/);
+  assert.doesNotMatch(await page.innerText('#motionStats'),/116.4|225.7/);
+  const trace=longRun.replace('系统呈现平均','平均编码 118.5  ·  接收 117.2  ·  解码 116.7\n系统呈现平均')
+    .replace('接收端原图呈现平均','长间隔 6 / 13091 次（超过 6.25 ms）\n接收端原图呈现平均');
+  await paste(active+receipt.replace('未确认 6','未确认 0')+trace);
+  assert.match(await page.innerText('#smoothStats'),/编码.*118.5.*117.2.*116.7.*长间隔.*6.*13091/);
+  assert.match(await page.innerText('#headline'),/系统合成/);
+  await paste(active+receipt);
+  assert.doesNotMatch(await page.innerText('#headline'),/系统合成/);
+  await paste(active+longRun.replace('58 次读数','9999 次读数'));
+  assert(!(await page.isVisible('#smoothStats')));
   await paste(smooth(120,120,180,240)+'\n原图输出 60 帧/秒');
   assert.doesNotMatch(await page.textContent('#result'),/236.6/);
   assert.match(await page.innerText('#motionStats'),/原图.*跳过/);

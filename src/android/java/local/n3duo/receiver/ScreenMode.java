@@ -48,7 +48,7 @@ final class ScreenMode implements SurfaceHolder.Callback {
             return "当前 "+Math.round(d.getRefreshRate())+" Hz     可选最高 "+Math.round(fastest(d.getSupportedModes()))+" Hz";
         }catch(Exception ignored){return "局域网接收端";}
     }
-    void describe(JSONObject obj){
+    float describe(JSONObject obj){
         try{
             Display d=display();
             Display.Mode now=d.getMode();
@@ -57,7 +57,8 @@ final class ScreenMode implements SurfaceHolder.Callback {
             obj.put("maxHz",Math.round(fastest(d.getSupportedModes())*10)/10.0);
             obj.put("displayMode",String.format(Locale.US,"%d × %d / %.1f Hz",width(now),height(now),hz));
             obj.put("requestedHz",requested).put("modeHz",now.getRefreshRate());
-        }catch(Exception ignored){}
+            return hz;
+        }catch(Exception ignored){return 0;}
     }
     void request(int w,int h,int fps){
         if(w<1 || h<1 || fps<1 || Math.max(w,h)>3840 || Math.min(w,h)>2160 || fps>240)return;

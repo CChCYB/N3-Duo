@@ -114,7 +114,7 @@ public final class CastActivity extends Activity implements CastService.Observer
         LinearLayout head=group(page,true,0);
         ImageView icon=add(head,new ImageView(this),32,32,0,0);icon.setImageResource(getApplicationInfo().icon);
         add(head,label("  映页",21,TEXT,true),0,-2,0,1);
-        TextView mark=add(head,label("N3 DUO    1.6.2",12,ACCENT,true),-2,-2,0,0);
+        TextView mark=add(head,label("N3 DUO    1.6.3",12,ACCENT,true),-2,-2,0,0);
         mark.setLetterSpacing(.10f);
         selector=group(page,true,18);
         selector.setPadding(dp(4),dp(4),dp(4),dp(4));selector.setBackground(surface(CARD,16,BORDER));
@@ -169,7 +169,7 @@ public final class CastActivity extends Activity implements CastService.Observer
         LinearLayout panel=card(live,0);
         LinearLayout statusRow=group(panel,true,0);
         add(statusRow,label("●   局域网投屏",13,ACCENT,true),0,-2,0,1);
-        measure=add(statusRow,label("流畅度自检 · 15 秒",13,ACCENT,true),-2,-2,0,0);
+        measure=add(statusRow,label("流畅度自检",13,ACCENT,true),-2,-2,0,0);
         measure.setGravity(Gravity.CENTER);measure.setMinHeight(dp(44));
         measure.setPadding(dp(10),dp(6),dp(10),dp(6));
         measure.setBackground(button(0xff173d42,13));measure.setFocusable(true);
@@ -208,6 +208,13 @@ public final class CastActivity extends Activity implements CastService.Observer
     }
     private void smoothTest(){
         if(!CastService.active || !CastService.directSession || testDialog!=null)return;
+        String[] labels={"15 秒  ·  快速检查","60 秒  ·  连续测试","5 分钟  ·  检查长时间掉帧"};
+        new AlertDialog.Builder(this).setTitle("流畅度自检").setItems(labels,(d,n)->
+            smoothTest(n==1?SmoothRun.SUSTAINED:n==2?SmoothRun.SOAK:SmoothRun.DURATION))
+            .setNegativeButton("取消",null).show();
+    }
+    private void smoothTest(long duration){
+        if(!CastService.active || !CastService.directSession || testDialog!=null)return;
         final Dialog dialog=testDialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
         Window window=dialog.getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -227,8 +234,8 @@ public final class CastActivity extends Activity implements CastService.Observer
         line(body,"映页   /   流畅度自检",14,ACCENT,0,true);
         TextView title=line(body,"准备测试",24,TEXT,12,true);
         long start=SystemClock.elapsedRealtime();
-        SmoothRun run=new SmoothRun(start);
-        MotionPattern pattern=add(body,new MotionPattern(this,start),-1,200,18,1);
+        SmoothRun run=new SmoothRun(start,duration);
+        MotionPattern pattern=add(body,new MotionPattern(this,start,duration),-1,200,18,1);
         TextView results=line(body,"等待投影端读数",16,TEXT,16,true);
         TextView note=line(body,"保持本页打开，尽量不要旋转手机。测试图无声，会随整屏一起投出。",14,MUTED,10,false);
         TextView done=action(body,"结束自检",18,0xff173d42,ACCENT);
@@ -242,7 +249,7 @@ public final class CastActivity extends Activity implements CastService.Observer
         CastService.smoothResult="";
         Runnable tick=new Runnable(){public void run(){
             if(testDialog!=dialog || !dialog.isShowing())return;
-            long remaining=SmoothRun.DURATION-(SystemClock.elapsedRealtime()-start);
+            long remaining=duration-(SystemClock.elapsedRealtime()-start);
             SmoothRun.Sample row=CastService.liveSample;
             run.add(row);
             if(remaining<=0){
@@ -250,15 +257,19 @@ public final class CastActivity extends Activity implements CastService.Observer
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 WindowManager.LayoutParams p=window.getAttributes();p.preferredRefreshRate=0;window.setAttributes(p);
                 title.setText("自检结束");
-                CastService.smoothResult=run.report();
-                results.setText(CastService.smoothResult);
-                note.setText("略过前 2 秒。输出含补帧，实际显示由投影仪决定。回执不含触控、补帧和投影显示时间。");
+                String report=run.report();
+                CastService.smoothResult=(duration/1000)+" 秒流畅度自检\n"+report;
+                results.setText(report);
+                note.setText("略过前 2 秒。系统呈现按 Android 返回的时间统计，包含补帧，无法核实光学输出。回执不含触控、补帧和投影显示时间。");
                 done.setText("返回投屏");copy.setVisibility(View.VISIBLE);
                 sheet.scrollTo(0,0);return;
             }
             title.setText("持续滚动   "+((remaining+999)/1000)+" 秒");
             if(row!=null && row.time>=start){
-                results.setText(String.format(Locale.CHINA,"手机采集 %d  ·  投影输出 %.1f 帧/秒",row.captured,row.total));
+                String status=String.format(Locale.CHINA,"手机采集 %d  ·  投影提交 %.1f 帧/秒",row.captured,row.total);
+                if(row.screen!=null)status+=String.format(Locale.CHINA,"\n系统呈现 %.1f  ·  最大间隔 %.1f ms",row.screen.rate(),row.screen.gap);
+                else if(row.state==1)status+="\n等待系统呈现时间";
+                results.setText(status);
             }
             main.postDelayed(this,Math.min(remaining,250));
         }};

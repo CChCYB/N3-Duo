@@ -58,6 +58,7 @@ final class MotionWarmup {
             Ready prepared=new Ready(scratch,new MotionFilter(assets));
             prioritizeOriginal();if(closed)return;
             prepared.filter.preheat();
+            EglTimes.preload();
             scratch.detachCurrent();scratch.releaseSurface();
             elapsed=Math.max(1,SystemClock.elapsedRealtime()-start);
             scratch=null;

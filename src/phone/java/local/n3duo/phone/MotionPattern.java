@@ -11,13 +11,13 @@ import android.view.View;
 final class MotionPattern extends View {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
-    private final long epoch;
+    private final long epoch,duration;
     private final String[] numbers=new String[32];
     private SmoothRun result;
     private int top;
-    MotionPattern(Context c,long start){
+    MotionPattern(Context c,long start,long length){
         super(c);
-        epoch=start;density=getResources().getDisplayMetrics().density;
+        epoch=start;duration=length;density=getResources().getDisplayMetrics().density;
         for(int i=0;i<numbers.length;i++)numbers[i]=(i<9?"0":"")+(i+1);
         setContentDescription("匀速滚动的无声测试画面");
     }
@@ -26,9 +26,9 @@ final class MotionPattern extends View {
         if(n==0){setVisibility(GONE);return;}
         result=run;
         double peak=0;
-        for(int i=0;i<n;i++)peak=Math.max(peak,run.total(i));
+        for(int i=0;i<n;i++)peak=Math.max(peak,Math.max(run.total(i),run.screen(i)));
         top=peak<=10?10:30*(int)Math.ceil(peak/30);
-        setContentDescription("每轮输出帧率，从左到右按时间排列，绿色为原图，橙色为补帧");
+        setContentDescription("每轮帧率，从左到右按时间排列，绿色为原图，橙色为补帧"+(run.hasScreen()?"，白线为系统呈现":""));
         android.widget.LinearLayout.LayoutParams layout=(android.widget.LinearLayout.LayoutParams)getLayoutParams();
         layout.height=Math.round(128*density);layout.weight=0;
         setLayoutParams(layout);invalidate();
@@ -37,7 +37,10 @@ final class MotionPattern extends View {
         final int green=0xff7de7c8,orange=0xffffbc91;
         paint.setTextSize(12);
         paint.setColor(0xffb8d3eb);
-        c.drawText("每轮输出（帧/秒）",0,14,paint);
+        c.drawText("帧/秒",0,14,paint);
+        if(result.hasScreen()){
+            paint.setColor(0xfff5f9ff);c.drawRect(w-160,9,w-148,11,paint);c.drawText("呈现",w-142,14,paint);
+        }
         paint.setColor(green);c.drawCircle(w-96,10,4,paint);c.drawText("原图",w-86,14,paint);
         paint.setColor(orange);c.drawCircle(w-38,10,4,paint);c.drawText("补帧",w-28,14,paint);
         float base=h-9,scale=(base-32)/top;
@@ -49,12 +52,23 @@ final class MotionPattern extends View {
             paint.setColor(0xff9abbce);
         }
         int n=result.size();
+        // In the five-minute trace use whole-pixel bars, even on narrow screens.
         float space=(w-30)/n;
         for(int i=0;i<n;i++){
-            float x=30+space*(i+.16f),right=x+.68f*space;
+            float x=30+space*(i+.16f),right=x+Math.max(.68f*space,1f/density);
             float y=base-scale*(float)result.original(i);
             paint.setColor(green);c.drawRect(x,y,right,base,paint);
             paint.setColor(orange);c.drawRect(x,base-scale*(float)result.total(i),right,y,paint);
+        }
+        if(result.hasScreen()){
+            paint.setStrokeWidth(1.4f);paint.setColor(0xfff5f9ff);
+            for(int i=0;i<n;i++){
+                if(result.screen(i)<0)continue;
+                float x=30+space*(i+.5f),y=base-scale*(float)result.screen(i);
+                if(i==0 || result.screen(i-1)<0)c.drawCircle(x,y,1.4f,paint);
+                else c.drawLine(x-space,base-scale*(float)result.screen(i-1),x,y,paint);
+            }
+            paint.setStrokeWidth(0);
         }
     }
     @Override protected void onDraw(Canvas canvas){
@@ -80,6 +94,6 @@ final class MotionPattern extends View {
             canvas.drawCircle(w-24,top+25,4+index%6,paint);
         }
         canvas.restore();
-        if(elapsed<SmoothRun.DURATION && isShown())postInvalidateOnAnimation();
+        if(elapsed<duration && isShown())postInvalidateOnAnimation();
     }
 }

@@ -109,7 +109,7 @@ try{
         draw('axis',scores,{older:a,newer:b});draw('winner',pan,{scores});
         const dp=new Uint8Array(4);gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,dp);
         let index=0;
-        for(const stridePx of [16,8,4,2,1]){
+        for(const stridePx of grid===40?[16,8,4,2]:[16,8,4,2,1]){
           draw('estimate',fields[index],{older:left,newer:right,prior:fields[1-index],pan},{stridePx});
           index=1-index;
         }

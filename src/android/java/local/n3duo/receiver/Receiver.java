@@ -201,6 +201,7 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         panel.decoded=data.optDouble("decodedFps",-1);
         panel.motion=data.optInt("motionState",-1);
         panel.output=data.optDouble("outputFps",0);
+        panel.presented=data.optDouble("presentFps",-1);
         panel.extra=data.optDouble("extraFps",0);
         try{data.put("meter",panel.meter);}catch(Exception ignored){}
         if(panel.info||panel.meter)panel.invalidate();
@@ -248,13 +249,13 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         private final Typeface heavy=Typeface.create("sans-serif",Typeface.BOLD);
         private final Typeface regular=Typeface.create("sans-serif",Typeface.NORMAL);
         boolean error,connecting,playing,info,meter;
-        double hz,fps,received=-1,decoded=-1,output,extra;
+        double hz,fps,received=-1,decoded=-1,output,extra,presented=-1;
         int motion=-1,goal;
         boolean light,prepared;
         String note,ip,code,stats,display="";
         Panel(Context c) {super(c);reset();}
         void reset() {
-            error=connecting=playing=info=meter=false;hz=fps=extra=output=0;received=decoded=-1;motion=-1;goal=0;light=prepared=false;
+            error=connecting=playing=info=meter=false;hz=fps=extra=output=0;received=decoded=presented=-1;motion=-1;goal=0;light=prepared=false;
             note="正在准备接收";ip="—";code="····  ····";stats="";invalidate();
         }
         private void rect(Canvas c,float x,float y,float w,float h,float r,int color){
@@ -291,7 +292,7 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
                 if(meter){
                     int y=info?117:35;
                     boolean detailed=received>=0&&decoded>=0;
-                    int h=detailed?motion<0?145:motion==1?234:175:84;
+                    int h=detailed?motion<0?145:motion==1?264:175:84;
                     rect(c,982,y,248,h,14,0xe6091924);
                     rect(c,998,y+16,4,h-32,2,ACCENT);
                     rate(c,"显示",hz,y+33,true);
@@ -301,8 +302,10 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
                         rate(c,motion>=0?"原图":"提交",fps,y+123,false);
                         if(motion==1){
                             rate(c,"补帧",extra,y+153,false);
-                            rate(c,"输出",output,y+183,false);
-                            label(c,(light?"轻量":"标准")+"补帧  ·  上限 "+goal,1015,y+212,16,ACCENT,false);
+                            rate(c,"提交",output,y+183,false);
+                            if(presented>=0)rate(c,"呈现",presented,y+213,false);
+                            else label(c,"系统呈现  ·  无读数",1015,y+213,16,MUTED,false);
+                            label(c,(light?"轻量":"标准")+"补帧  ·  上限 "+goal,1015,y+242,16,ACCENT,false);
                         }else if(motion>=0)label(c,motion==2?"已回退原生直连":prepared?"等待连续画面":"原图先行 · 补帧预热中",1015,y+153,17,MUTED,false);
                     }else rate(c,"解码",fps,y+64,false);
                 }
@@ -313,7 +316,7 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
             rect(c,80,57,52,43,12,ACCENT);
             rect(c,91,68,31,20,4,INK);rect(c,94,71,25,14,2,ACCENT);rect(c,99,90,15,3,2,INK);
             label(c,"映页",149,91,31,WHITE,true);
-            label(c,"N3   DUO     1.6.2",232,89,18,ACCENT,true);
+            label(c,"N3   DUO     1.6.3",232,89,18,ACCENT,true);
             p.setTextAlign(Paint.Align.RIGHT);
             label(c,display,1190,89,19,MUTED,false);
             p.setTextAlign(Paint.Align.LEFT);

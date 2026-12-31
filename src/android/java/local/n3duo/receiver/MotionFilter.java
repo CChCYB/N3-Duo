@@ -12,7 +12,7 @@ import static android.opengl.GLES20.*;
  * Textures, framebuffer objects and vertex bindings belong to one context
  * and are rebuilt for each stream. No decoded pixels survive detach(). */
 final class MotionFilter {
-    private static final int[] STEPS={16,8,4,2,1};
+    private static final int[] STEPS={16,8,4,2,1},LIGHT_STEPS={16,8,4,2};
     private static final int COLOR=0,SMALL=2,FIELD=4,LIGHT=6,SCORES=8,PAN=9;
     private final FloatBuffer quad=MotionGl.quad();
     private final GlTextureFrameBuffer[] targets=new GlTextureFrameBuffer[10];
@@ -45,7 +45,8 @@ final class MotionFilter {
                 glUniform2f(p.getUniformLocation("pixel"),1f/width,1f/height);
         }
         for(int i=0;i<targets.length;i++){
-            // Only the displacement grid gets coarser under pressure.
+            // Under pressure use a coarser displacement grid and omit
+            // the one-pixel local refinement. Axial matching stays exact.
             // Both decoded pictures and all intermediate outputs stay full size.
             int d=i<SMALL?1:i<FIELD?4:i<LIGHT?24:40;
             GlTextureFrameBuffer f=targets[i]=new GlTextureFrameBuffer(GL_RGBA);
@@ -85,7 +86,7 @@ final class MotionFilter {
         estimate.useProgram();bind(3,PAN);
         bind(0,SMALL+1-current);bind(1,SMALL+current);
         grid=light?LIGHT:FIELD;
-        for(int step:STEPS){
+        for(int step:light?LIGHT_STEPS:STEPS){
             int other=1-field;
             dest(grid+other);bind(2,grid+field);
             glUniform1f(strideId,step);draw();field=other;

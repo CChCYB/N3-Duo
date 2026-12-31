@@ -23,6 +23,7 @@ final class MotionGl {
     private final MotionWarmup warmup;
     private MotionWarmup.Ready lease;
     private MotionFilter filter;
+    private EglTimes times;
     private GlShader external;
     private EglBase egl;
     private EGLDisplay connection;
@@ -83,7 +84,7 @@ final class MotionGl {
         glBindTexture(EXTERNAL,0);
         GlUtil.checkNoGLES2Error("Motion context handoff");
     }
-    boolean activate(){
+    boolean activate(EglTimes clock){
         if(filter!=null)return true;
         if(lease==null){
             lease=warmup.take();
@@ -92,6 +93,8 @@ final class MotionGl {
         }
         filter=lease.filter;
         filter.attach(width,height);
+        times=clock;
+        times.attach();
         return true;
     }
     long acquire(){
@@ -116,13 +119,15 @@ final class MotionGl {
             filter.next();original();filter.match(interpolate,light);
         }
     }
-    void present(float phase,long when){
+    void present(float phase,long when,long inputNs){
         screen();
         if(filter==null)original();
         else filter.paint(phase);
         GlUtil.checkNoGLES2Error("Motion draw");
         if(timed && when>0)timed=EGLExt.eglPresentationTimeANDROID(connection,window,when);
+        long id=times==null?PresentTrace.UNKNOWN:times.beforeSwap();
         if(!EGL14.eglSwapBuffers(connection,window))throw new IllegalStateException("Swap failed");
+        if(times!=null)times.afterSwap(id,phase<1f,inputNs);
         if(!visible){visible=true;warmup.displayed();}
     }
     void release(){
