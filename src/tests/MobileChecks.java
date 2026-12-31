@@ -8,6 +8,7 @@ import local.n3duo.receiver.OutputClock;
 import local.n3duo.receiver.DisplayFit;
 import local.n3duo.receiver.MotionCadence;
 import local.n3duo.receiver.MotionHealth;
+import local.n3duo.receiver.MotionStats;
 
 /** Deterministic host checks. No Android device or network is contacted. */
 public final class MobileChecks {
@@ -16,6 +17,12 @@ public final class MobileChecks {
         if(!ok)throw new AssertionError(note);checks++;
     }
     static void displayFit(){
+        require(DisplayFit.limitSurface(1920,1080,3840,2160),"no 4K shading for 1080p input");
+        require(DisplayFit.limitSurface(864,1920,972,2160),"preserve portrait resolution inside UHD");
+        require(!DisplayFit.limitSurface(1920,1080,1920,1080),"native-sized motion uses layout");
+        require(!DisplayFit.limitSurface(864,1920,486,1080),"keep downscaled portrait viewport");
+        require(!DisplayFit.limitSurface(1920,1080,486,1080),"avoid stale portrait geometry");
+        require(!DisplayFit.limitSurface(0,0,1920,1080),"ignore missing source dimensions");
         for(int[] size:new int[][]{{864,1920},{1080,1920},{720,1280},{540,960}}){
             int w=size[0],h=size[1];
             require(!DisplayFit.changed(w,h,h,w),"rotate without resetting the projector mode");
@@ -243,6 +250,20 @@ public final class MobileChecks {
             require(g.reserve(now+step),"newest texture immediately after unblock");
             System.out.printf(Locale.US,"display stall: target=%d pending=%d (unbounded receive-only simulation=%d) recovery lag=0 source frames%n",fps,high,2*fps);
         }
+        FrameGate cold=new FrameGate();cold.reset(120);
+        require(cold.reserve(1000000) && !cold.drain(1023999) && cold.drain(1024000),
+            "an isolated cold image must not wait for two 35 ms polls");
+        require(cold.pollMs(1005000)==19,"schedule the first check relative to the draw");
+        require(cold.encoded(1000000,1010000)!=null && !cold.drain(1100000),
+            "never duplicate a first image blocked in transit");
+        require(cold.acknowledge(1000000,1020000) && cold.drain(1024000),"tagged decoder warm-up only");
+        require(cold.presented(1000000,1025000) && !cold.drain(1050000),"cold drain ends on receipt");
+        cold.reset(60);
+        require(cold.reserve(1000000) && !cold.drain(1030000) && cold.drain(1033333),
+            "respect the lower capture rate at startup");
+        cold.reset(120);
+        require(cold.reserve(1000000) && cold.reserve(1009000) && !cold.drain(1034000),
+            "do not add startup copies to a live burst");
         FrameGate g=new FrameGate();g.reset(120);
         require(g.reserve(1000000) && g.reserve(1010000) && g.reserve(1020000),"3 draws");
         require(!g.acknowledge(1000000),"no premature ACK");
@@ -454,7 +475,78 @@ public final class MobileChecks {
         RateHint healthy=new RateHint();
         for(int i=0;i<8;i++)require(healthy.observe(i*1000L,120,120,120,120,240,119,114,-1,-1,113).isEmpty(),"legacy data");
     }
+    // The phone timestamps the actual capture submission, not an ideal
+    // metronome. A late capture is often followed by a short interval.
+    private static void jitteredMotion(int fps,int seed,int jitterNs){
+        MotionCadence p=new MotionCadence();
+        java.util.Random random=new java.util.Random(seed);
+        int sent=12*fps,submitted=0,originals=0;
+        long[] stamp=new long[sent+1],arrive=new long[sent+1];
+        for(int i=0;i<=sent;i++){
+            stamp[i]=1000000L+Math.round(i*1e6/fps)+random.nextInt(2401)-1200;
+            arrive[i]=stamp[i]*1000+12000000+random.nextInt(2*jitterNs+1)-jitterNs;
+        }
+        // Unknown refresh phase. A pair of submissions that lands in
+        // the same ideal display interval can represent at most one new
+        // picture. This is a deterministic clock model, not hardware FPS.
+        final int phases=16;
+        long[] previousSlot=new long[phases];
+        int unique=0;
+        long free=0,peak=0,sum=0;
+        for(int i=0;i<sent;i++){
+            long time=Math.max(free,arrive[i]);
+            p.evaluate(time);
+            int slots=p.begin(stamp[i],time,240);
+            free=time+700000;
+            p.prepared(free);
+            for(int next=1;next<=slots;next++){
+                long lead=p.lead(next);
+                long wake=Math.max(free,p.at(next)-lead+random.nextInt(750001));
+                if(wake>=arrive[i+1]){
+                    p.missed(slots-next+1);break;
+                }
+                int index=p.due(next,wake);
+                p.missed(index-next);next=index;
+                long deadline=Math.max(p.at(next),wake);
+                free=wake+450000;
+                p.swapped(deadline,free-(next==1?time:wake));
+                submitted++;
+                for(int phase=0;phase<phases;phase++){
+                    long slot=(Math.max(deadline,free)+Math.round(phase*1e9/240/phases))/4166667L;
+                    if(slot>previousSlot[phase])unique++;
+                    previousSlot[phase]=slot;
+                }
+                if(next==slots){
+                    originals++;
+                    long lag=Math.max(deadline,free)-arrive[i];
+                    sum+=lag;peak=Math.max(peak,lag);
+                }
+            }
+        }
+        System.out.printf(java.util.Locale.US,
+            "model jitter=%d src=%d seed=%d original=%d/%d submits=%d/2880 slots/s=%.1f mean=%.2f max=%.2f ms%n",
+            jitterNs,fps,seed,originals,sent,submitted,unique/(12.0*phases),sum/1e6/Math.max(1,originals),peak/1e6);
+        boolean rough=jitterNs>1600000;
+        require(originals*100>=sent*(rough?98:99),"jitter must not cancel real endpoints");
+        require(submitted>=2880*.98,"sustained synthesis near the 240 Hz ceiling under mild jitter");
+        require(unique>=(rough?224:234)*12*phases,"avoid bunching submissions into the same refresh");
+        require(peak<=1000000000L/fps+1000000L,"bounded presentation wait under jitter");
+    }
     private static void interpolation(){
+        MotionStats stats=new MotionStats();
+        stats.config(1000000000);
+        stats.submit(false,0,1100000000,1103200000);
+        stats.submit(true,0,1110000000,1113000000);
+        stats.submit(false,1,1110000000,1116000000);
+        MotionStats.Sample sample=stats.sample(500);
+        require(sample.endpoints==4 && sample.extras==2 && sample.total==6,"real and generated swaps are separate");
+        require(sample.firstMs==103 && sample.renderMs==4.6 && sample.missed==1,"first picture and actual renderer cost");
+        sample=stats.sample(1000);
+        require(sample.total==0 && sample.firstMs==103 && sample.renderMs<0,"idle never invents frames or fresh timings");
+        stats.config(1500000000);
+        stats.submit(false,0,1505000000,1507800000);
+        sample=stats.sample(1000);
+        require(sample.firstMs==103 && sample.renderMs==2.8 && sample.missed==1,"retain first picture across resize");
         MotionHealth h=new MotionHealth();
         require(!h.stalled(5000),"static page cannot time out");
         h.queued(5100);h.queued(6100);
@@ -500,6 +592,12 @@ public final class MobileChecks {
         long now=1000000000L;
         p.begin(1000000,now,240);
         require(p.begin(1016667,now+=16667000,240)==4,"60 to 240");
+        require(p.lead(4)>p.lead(3) && p.lead(4)<p.period(),"give the endpoint a bounded head start");
+        long firstTime=p.at(1);
+        p.prepared(firstTime+2900000L);
+        require(p.at(1)==firstTime+900000L,"bound correction when preparation runs late");
+        p.prepared(firstTime+30000000L);
+        require(p.at(1)==firstTime+900000L,"very late rendering must skip overdue slots");
         require(p.due(1,p.at(3))==3 && p.due(2,p.at(4)+1000000000L)==4,"skip expired slots");
         require(p.begin(1025000,now+=8333000,240)==2,"120 to 240");
         require(p.begin(1025000,now+=8333000,240)==1,"duplicate stamp");
@@ -508,17 +606,73 @@ public final class MobileChecks {
         require(p.begin(1216667,now+=16667000,60)==1 && p.target()==60,"changed display");
         require(p.begin(1233333,now+=16666000,0)==1 && p.target()==0,"no inferred refresh");
         p.begin(1250000,now+=16667000,240);p.evaluate(now);
-        for(int i=1;i<=14;i++){
+        for(int i=1;i<=27;i++){
             for(int q=0;q<45;q++)p.swapped(now,1000000L);
-            if(i<=4)p.missed(20);
+            if(i<=5)p.missed(20);
             now+=1000000000L;
             p.evaluate(now);p.begin(now/1000,now,240);
-            require(p.target()==(i<2?240:i<4?120:i<9?60:i<14?120:240),"fallback and recovery "+i);
+            require(p.target()==(i<3?240:i<5?120:i<10?60:i<15?120:240),"fallback and recovery "+i);
+            require(p.light()==(i<27),"reduce field first, restore after sustained headroom "+i);
         }
+        p.missed(20);for(int i=0;i<45;i++)p.swapped(now,1100000);
+        p.evaluate(now+=1000000000L);
+        require(p.light(),"lower rendering cost before lowering target");
+        p.begin(now/1000,now,120);
+        require(!p.light() && p.target()==120,"re-evaluate after display change");
         System.out.println("PASS 24..240 fps motion cadence, 60..360 Hz cap, late, pause, display and load recovery");
     }
+    private static void smoothSample(){
+        SmoothRun run=new SmoothRun(1000);
+        for(int second=1;second<=15;second++){
+            double output=second<3?8:second==5?170:237;
+            SmoothRun.Sample row=new SmoothRun.Sample(1000+second*1000L,1920,1080,240,120,output,output-117,1,240);
+            run.add(row);run.add(row);
+        }
+        String summary=run.report();
+        require(summary.contains("237.0") && summary.contains("170.0") && summary.contains("13 次"),
+            "median with weakest report, exclude startup and duplicate ticks");
+        require(summary.contains("1920 × 1080") && summary.contains("投影应用"),"label app submissions");
+        SmoothRun unavailable=new SmoothRun(0);
+        unavailable.add(new SmoothRun.Sample(12000,1920,1080,240,120,240,121,1,240));
+        require(unavailable.report().contains("不足"),"do not infer smoothness from a single report");
+        SmoothRun limited=new SmoothRun(0),nativeFeed=new SmoothRun(0),rotate=new SmoothRun(0);
+        for(int i=3;i<=15;i++){
+            limited.add(new SmoothRun.Sample(1000L*i,864,1920,60,60,60,0,1,60));
+            nativeFeed.add(new SmoothRun.Sample(1000L*i,864,1920,240,120,119,0,-1,0));
+            rotate.add(new SmoothRun.Sample(1000L*i,i>8?1080:1920,i>8?1920:1080,240,60,210,150,1,240));
+        }
+        require(limited.report().contains("60 Hz") && !limited.report().contains("接近 240"),"actual mode limit");
+        require(nativeFeed.report().contains("原生直连"),"native route must not advertise synthesis");
+        require(rotate.report().contains("方向"),"avoid mixing orientations");
+        SmoothRun slow=new SmoothRun(0),gap=new SmoothRun(0);
+        for(int i=3;i<=15;i++){
+            slow.add(new SmoothRun.Sample(1000L*i,540,960,60,12,24,12,1,60));
+            if(i<7 || i>9)gap.add(new SmoothRun.Sample(1000L*i,1920,1080,240,120,240,120,1,240));
+        }
+        require(slow.report().contains("采集偏低"),"prioritize a very slow capture over a 60 Hz panel");
+        require(gap.report().contains("不足"),"do not hide gaps behind good samples");
+        SmoothRun responsive=new SmoothRun(0),old=new SmoothRun(0),uneven=new SmoothRun(0);
+        for(int i=3;i<=15;i++){
+            responsive.add(new SmoothRun.Sample(i*1000L,1920,1080,240,120,238,119,1,240,i==9?81:i==3?-1:20));
+            old.add(new SmoothRun.Sample(i*1000L,1920,1080,240,120,239,119,1,240,i==3?4:-1));
+            uneven.add(new SmoothRun.Sample(i*1000L,1920,1080,240,120,235,170,1,240,43));
+        }
+        require(responsive.report().contains("回执中位数 20 ms") && responsive.report().contains("最高一轮 81 ms"),
+            "report typical and worst measured feedback, excluding missing values");
+        require(!old.report().contains("回执中位数"),"no fabricated delay on few observations");
+        require(uneven.report().contains("部分原图"),"large synthetic output cannot mask real frame loss");
+        require(responsive.size()==13 && responsive.original(3)==119 && responsive.total(3)==238,"chart shows actual submissions");
+        require(gap.size()==0 && rotate.size()==0,"no misleading time series");
+    }
     public static void main(String[] args)throws Exception{
-        hints();interpolation();
+        hints();interpolation();smoothSample();
+        for(int seed=1;seed<=5;seed++)for(int jitter:new int[]{1600000,3200000}){
+            jitteredMotion(120,seed,jitter);jitteredMotion(60,seed,jitter);
+        }
+        Quality phone=Quality.get(7);
+        require(phone.sameSize(1200,2670,1200,2671) && !phone.sameSize(1200,2670,2670,1200),
+            "coalesce harmless resize callbacks, preserve actual rotation");
+        require(!phone.sameSize(1200,2670,1080,1920),"reconfigure when encoded aspect changes");
         require(Quality.preferred(120)==7 && Quality.count(120)==8,"Xiaomi 14 presets");
         require(Quality.count(60)==6 && Quality.count(240)==10,"display caps");
         int[] portrait=Quality.get(6).size(1200,2670),wide=Quality.get(6).size(2670,1200);

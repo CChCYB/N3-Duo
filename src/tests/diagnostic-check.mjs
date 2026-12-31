@@ -37,6 +37,16 @@ try{
   assert.deepEqual(await values(),[240,120,60,60,60,60,60]);
   assert.match(await page.innerText('#headline'),/采集偏低/);
   assert.match(await page.innerText('#motionStats'),/238.2.*178.3/);
+  await paste(smooth(120,115.1,234.3,240)+'\n原图输出 119.2 帧/秒  ·  轻量补帧\n接收端首帧 166 ms  ·  原图处理 4.7 ms');
+  assert.match(await page.innerText('#motionStats'),/119.2.*轻量.*166.*4.7/);
+  assert.doesNotMatch(await page.innerText('#advice'),/开启运动补帧/);
+  await paste(smooth(120,115.1,234.3,240)+'\n\n15 秒流畅度自检\n1920 × 1080  ·  240 Hz  ·  13 次读数\n投影应用输出中位数 236.6 帧/秒\n最低一轮 214.2 帧/秒\n平均采集 119.4  ·  原图 117.2  ·  补帧 118.8\n回执中位数 23 ms  ·  最高一轮 74 ms');
+  assert.match(await page.textContent('#result'),/自检.*236.6.*214.2.*23 ms.*74 ms/);
+  await paste(smooth(120,120,180,240)+'\n原图输出 60 帧/秒');
+  assert.doesNotMatch(await page.textContent('#result'),/236.6/);
+  assert.match(await page.innerText('#motionStats'),/原图.*跳过/);
+  await paste(sample(119,119,119,118,117)+'\n原图先行，正在准备补帧\n接收端首帧 92 ms');
+  assert.match(await page.innerText('#motionStats'),/准备.*92/);
   await paste('手机直连 切回前 '+smooth(120,0,119,120)+' 当前 '+smooth(60,180,240,240));
   assert.match(await page.innerText('#motionStats'),/119.*调至 120/);
   await paste(sample(120,120,120,120,119)+' 已切回原生直连');

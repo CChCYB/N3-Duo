@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 final class MotionRenderer {
     interface Client {
         float outputHz();
-        void swapped(boolean intermediate,int goal,int lost);
+        void swapped(boolean intermediate,int goal,int lost,long inputNs,long doneNs);
     }
     private final Client client;
     private final MotionGl gl;
@@ -25,9 +25,11 @@ final class MotionRenderer {
     private long previous,started;
     private int cursor,lost;
     private volatile boolean closed;
+    private boolean firstShown;
+    volatile boolean light;
     volatile boolean failed;
     final MotionHealth health=new MotionHealth();
-    MotionRenderer(Client c,int w,int h){client=c;gl=new MotionGl(w,h);}
+    MotionRenderer(Client c,int w,int h,MotionWarmup bank){client=c;gl=new MotionGl(w,h,bank);}
     Surface open(AssetManager assets,Surface surface)throws IOException{
         worker.start();handler=new Handler(worker.getLooper());
         handler.post(()->{
@@ -61,11 +63,20 @@ final class MotionRenderer {
             handler.removeCallbacks(pump);
             if(cursor>0)miss(clock.slots()-cursor+1);
             clock.evaluate(now);
-            int count=clock.begin(token,now,client.outputHz());
+            float hz=client.outputHz();
+            // Start with a direct external-texture draw, even if the filter
+            // is already compiled. The first filtered image seeds the pair.
+            boolean active=firstShown && hz>=24 && gl.activate();
+            int count=clock.begin(token,now,active?hz:0);
+            light=clock.light();
             cursor=1;started=now;
-            gl.capture(count>1);
+            gl.capture(count>1,light);
+            if(count>1)clock.prepared(System.nanoTime());
             draw();
         }catch(RuntimeException|LinkageError e){fail(e);}
+    }
+    private long lead(){
+        return gl.timed()?clock.lead(cursor):Math.min(2400000L,clock.period()/2);
     }
     private final Runnable pump=this::draw;
     private void draw(){
@@ -77,7 +88,7 @@ final class MotionRenderer {
             long slot=clock.at(cursor);
             // Submit just ahead of the intended refresh. Android's compositor
             // still owns the actual display time. Never sleep on the decoder.
-            long left=slot-now-Math.min(2400000L,clock.period()/2);
+            long left=slot-now-lead();
             if(left>700000L){
                 handler.postDelayed(pump,Math.max(1,left/1000000L));return;
             }
@@ -85,13 +96,12 @@ final class MotionRenderer {
             long at=Math.max(slot,now);
             gl.present(cursor/(float)clock.slots(),at);
             long done=System.nanoTime();
-            health.swapped();
+            firstShown=true;health.swapped();
             clock.swapped(at,done-(cursor==1?started:now));
-            client.swapped(extra,clock.target(),lost);lost=0;
+            client.swapped(extra,clock.target(),lost,started,done);lost=0;
             if(extra){
                 cursor++;
-                long lead=Math.min(2400000L,clock.period()/2);
-                long wait=clock.at(cursor)-done-lead;
+                long wait=clock.at(cursor)-done-lead();
                 handler.postDelayed(pump,Math.max(0,wait/1000000L));
             }else cursor=0;
         }catch(RuntimeException|LinkageError e){fail(e);}

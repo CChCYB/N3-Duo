@@ -16,8 +16,10 @@ import org.json.JSONObject;
 public final class Receiver extends Activity implements Pairing.View, Stream.View {
     private static boolean initialized;
     private EglBase egl;
+    private MotionWarmup warmup;
     private PeerConnectionFactory factory;
     private VideoSurface video;
+    private boolean videoReady;
     private DirectSurface directVideo;
     private ScreenMode fastMode;
     private ScreenMode display;
@@ -40,6 +42,7 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         FrameLayout base=new FrameLayout(this);
         base.setBackgroundColor(Color.BLACK);
         video=new VideoSurface(this);
+        video.setVisibility(View.GONE);
         display=new ScreenMode(this,video);
         FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER);
         base.addView(video,size);
@@ -53,29 +56,34 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         panel.setOnClickListener(v->action());
         setContentView(base);
         try {
-            if(!initialized) {
-                PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions
-                    .builder(getApplicationContext()).setEnableInternalTracer(false).createInitializationOptions());
-                initialized=true;
-            }
             egl=EglBase.create();
-            video.init(egl.getEglBaseContext());
-            JavaAudioDeviceModule adm=JavaAudioDeviceModule.builder(getApplicationContext())
-                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
-                .setUseStereoOutput(true).setEnableVolumeLogger(false).createAudioDeviceModule();
-            adm.setAudioRecordEnabled(false);
-            try {
-                PeerConnectionFactory.Options options=new PeerConnectionFactory.Options();
-                options.disableNetworkMonitor=true;
-                factory=PeerConnectionFactory.builder().setOptions(options).setVideoDecoderFactory(
-                    new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
-                    .setAudioDeviceModule(adm).createPeerConnectionFactory();
-            } finally { adm.release(); }
         } catch(RuntimeException | LinkageError e) {
             Log.e("N3Duo","Playback setup",e);
             panel.error=true;panel.note="设备无法启动解码器，请按返回退出";panel.invalidate();
         }
+    }
+    // Direct sessions need EGL but no WebRTC peer, codec factory or audio
+    // device module. Initialize them on the first compatibility request.
+    private void prepareCompatibility(){
+        if(factory!=null)return;
+        if(!initialized) {
+            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions
+                .builder(getApplicationContext()).setEnableInternalTracer(false).createInitializationOptions());
+            initialized=true;
+        }
+        if(!videoReady){video.init(egl.getEglBaseContext());videoReady=true;}
+        JavaAudioDeviceModule adm=JavaAudioDeviceModule.builder(getApplicationContext())
+            .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
+            .setUseStereoOutput(true).setEnableVolumeLogger(false).createAudioDeviceModule();
+        adm.setAudioRecordEnabled(false);
+        try {
+            PeerConnectionFactory.Options options=new PeerConnectionFactory.Options();
+            options.disableNetworkMonitor=true;
+            factory=PeerConnectionFactory.builder().setOptions(options).setVideoDecoderFactory(
+                new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
+                .setAudioDeviceModule(adm).createPeerConnectionFactory();
+        } finally { adm.release(); }
     }
     private void immersive() {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|
@@ -86,7 +94,18 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus); if(focus) immersive();
     }
-    @Override protected void onStart() { super.onStart(); if(factory!=null) listen(); }
+    private void prepareMotion(){
+        if(server!=null && warmup==null)warmup=new MotionWarmup(egl.getEglBaseContext(),getAssets());
+    }
+    @Override protected void onStart() {
+        super.onStart();
+        if(egl!=null){
+            listen();
+            // Give the entry screen its first traversal, then warm up
+            // while pairing is still being prepared.
+            panel.post(this::prepareMotion);
+        }
+    }
     private void listen() {
         if(server!=null) server.close();
         panel.reset();
@@ -101,8 +120,10 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         super.onStop();
     }
     @Override protected void onDestroy() {
+        if(warmup!=null)warmup.close();
         if(factory!=null)factory.dispose();
-        if(egl!=null) {video.release();egl.release();}
+        if(videoReady)video.release();
+        if(egl!=null)egl.release();
         super.onDestroy();
     }
     @Override public void address(Pairing s,String ip,String code,String note) {
@@ -110,6 +131,7 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
             if(s!=server || session!=null) return;
             panel.reset();panel.ip=ip;panel.code=code;panel.note=note;panel.display=display.summary();panel.invalidate();
             if(advertisement==null) advertisement=new Advertisement(this);
+            prepareMotion();
         });
     }
     private void unpublish(){
@@ -126,12 +148,13 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
             if(s!=server || session!=null) {answer.finish(null);return;}
             unpublish();panel.note="正在连接发送端";panel.code="••••  ••••";panel.connecting=true;panel.invalidate();
             try {
+                prepareCompatibility();video.setVisibility(View.VISIBLE);
                 if(offer.contains("m=audio "))
                     audioFocus=audio.requestAudioFocus(focus,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN)
                         ==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
                 Stream rtc=new Stream(this,video,answer,display);
                 session=rtc;rtc.start(factory,offer);
-            } catch(RuntimeException e) {
+            } catch(RuntimeException|LinkageError e) {
                 Log.e("N3Duo","Connection setup",e);
                 answer.finish(null); finishCast("无法连接，请重试");
             }
@@ -147,7 +170,7 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
                 if(incoming.audio)audioFocus=audio.requestAudioFocus(focus,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN)
                     ==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
                 video.setVisibility(View.GONE);
-                incoming.attach(directVideo,fastMode);
+                incoming.attach(directVideo,fastMode,warmup);
             }catch(RuntimeException e){finishCast("无法启动低延迟画面，请切换兼容模式");}
         });
     }
@@ -170,7 +193,10 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         if(s!=session)return;
         panel.stats=message;
         panel.hz=data.optDouble("hz",0);
-        panel.fps=data.optDouble("fps",0);
+        panel.fps=data.optDouble("originalFps",data.optDouble("fps",0));
+        panel.light=data.optBoolean("motionLight");
+        panel.prepared=data.optBoolean("motionReady");
+        panel.goal=data.optInt("motionGoal");
         panel.received=data.optDouble("inputFps",-1);
         panel.decoded=data.optDouble("decodedFps",-1);
         panel.motion=data.optInt("motionState",-1);
@@ -185,15 +211,17 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         if(old!=null)old.close();
         if(old instanceof DirectReceiver){
             fastMode.reset();directVideo.clearImage();
-            video.setVisibility(View.VISIBLE);
-        }else display.reset();
+        }else{
+            display.reset();
+            video.setVisibility(View.GONE);
+        }
         if(audioFocus) {audio.abandonAudioFocus(focus);audioFocus=false;}
         panel.reset();
         if(server!=null)server.renew(note);
     }
     private void action() {
         if(panel.playing) {panel.info=!panel.info;panel.invalidate();}
-        else if(session==null && factory!=null) listen();
+        else if(session==null && egl!=null) listen();
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int key=event.getKeyCode();
@@ -221,11 +249,12 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
         private final Typeface regular=Typeface.create("sans-serif",Typeface.NORMAL);
         boolean error,connecting,playing,info,meter;
         double hz,fps,received=-1,decoded=-1,output,extra;
-        int motion=-1;
+        int motion=-1,goal;
+        boolean light,prepared;
         String note,ip,code,stats,display="";
         Panel(Context c) {super(c);reset();}
         void reset() {
-            error=connecting=playing=info=meter=false;hz=fps=extra=output=0;received=decoded=-1;motion=-1;
+            error=connecting=playing=info=meter=false;hz=fps=extra=output=0;received=decoded=-1;motion=-1;goal=0;light=prepared=false;
             note="正在准备接收";ip="—";code="····  ····";stats="";invalidate();
         }
         private void rect(Canvas c,float x,float y,float w,float h,float r,int color){
@@ -262,18 +291,19 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
                 if(meter){
                     int y=info?117:35;
                     boolean detailed=received>=0&&decoded>=0;
-                    int h=detailed?motion<0?145:motion==1?205:175:84;
+                    int h=detailed?motion<0?145:motion==1?234:175:84;
                     rect(c,982,y,248,h,14,0xe6091924);
                     rect(c,998,y+16,4,h-32,2,ACCENT);
                     rate(c,"显示",hz,y+33,true);
                     if(detailed){
                         rate(c,"接收",received,y+63,false);
                         rate(c,"解码",decoded,y+93,false);
-                        rate(c,motion==1?"原始":"提交",fps,y+123,false);
+                        rate(c,motion>=0?"原图":"提交",fps,y+123,false);
                         if(motion==1){
                             rate(c,"补帧",extra,y+153,false);
                             rate(c,"输出",output,y+183,false);
-                        }else if(motion>=0)label(c,motion==2?"已回退原生直连":"正在准备运动补帧",1015,y+153,17,MUTED,false);
+                            label(c,(light?"轻量":"标准")+"补帧  ·  上限 "+goal,1015,y+212,16,ACCENT,false);
+                        }else if(motion>=0)label(c,motion==2?"已回退原生直连":prepared?"等待连续画面":"原图先行 · 补帧预热中",1015,y+153,17,MUTED,false);
                     }else rate(c,"解码",fps,y+64,false);
                 }
                 c.restore();return;
@@ -283,7 +313,7 @@ public final class Receiver extends Activity implements Pairing.View, Stream.Vie
             rect(c,80,57,52,43,12,ACCENT);
             rect(c,91,68,31,20,4,INK);rect(c,94,71,25,14,2,ACCENT);rect(c,99,90,15,3,2,INK);
             label(c,"映页",149,91,31,WHITE,true);
-            label(c,"N3   DUO     1.6.1",232,89,18,ACCENT,true);
+            label(c,"N3   DUO     1.6.2",232,89,18,ACCENT,true);
             p.setTextAlign(Paint.Align.RIGHT);
             label(c,display,1190,89,19,MUTED,false);
             p.setTextAlign(Paint.Align.LEFT);

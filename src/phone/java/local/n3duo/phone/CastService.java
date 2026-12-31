@@ -23,6 +23,8 @@ public final class CastService extends Service {
     static boolean active,fileMode,testable,canMeter,showMeter,directSession;
     static String status="准备连接",detail="";
     private static String reading="",background="";
+    static SmoothRun.Sample liveSample;
+    static String smoothResult="";
     private static long backgroundAt;
     // Only senders' closed-format stats reach this path. Connection status,
     // addresses, pairing codes, media names and exceptions are never copied.
@@ -31,7 +33,8 @@ public final class CastService extends Service {
         long age=SystemClock.elapsedRealtime()-backgroundAt;
         String previous=backgroundAt>0 && age>=0 && age<30000 && !background.equals(reading)?
             "切回前（约 "+(age/1000)+" 秒前）\n"+background+"\n\n":"";
-        return "映页 1.6.1 · "+(directSession?"手机直连":"手机兼容")+"\n"+previous+"当前\n"+reading;
+        return "映页 1.6.2 · "+(directSession?"手机直连":"手机兼容")+"\n"+previous+"当前\n"+reading+
+            (smoothResult.isEmpty()?"":"\n\n15 秒流畅度自检\n"+smoothResult);
     }
     private Mirror mirror;
     private Direct direct;
@@ -127,7 +130,7 @@ public final class CastService extends Service {
     void compatible(Lan lan,InetAddress target,String code,Quality q,boolean audio){
         if(finished)return;
         if(direct!=null){direct.close();direct=null;}
-        directSession=canMeter=showMeter=false;
+        directSession=canMeter=showMeter=false;liveSample=null;smoothResult="";
         try{
             mirror=new Mirror(this,lan,target,code,q,audio);
             mirror.start(projection);
@@ -169,7 +172,7 @@ public final class CastService extends Service {
         if(projection!=null)try{projection.stop();}catch(RuntimeException ignored){}
         projection=null;mirror=null;
         active=testable=canMeter=showMeter=directSession=false;status=reason;detail="";
-        background=reading="";backgroundAt=0;
+        background=reading=smoothResult="";backgroundAt=0;liveSample=null;
         if(observer!=null)observer.changed();
         stopForeground(true);stopSelf();
     }

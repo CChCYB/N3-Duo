@@ -39,6 +39,10 @@ final class Quality {
     }
     Quality fallback(){return limit>1280?ALL[2]:new Quality("兼容  ·  720p  60 帧",1280,720,60,6500000,false);}
     static Quality get(int n){return ALL[n>=0 && n<ALL.length?n:1];}
+    boolean sameSize(int oldW,int oldH,int w,int h){
+        if(oldW<16 || oldH<16 || w<16 || h<16)return false;
+        return java.util.Arrays.equals(size(oldW,oldH),size(w,h));
+    }
     // Preserve the full aspect ratio. Never upscale the phone display.
     int[] size(int w,int h){
         if(w<16 || h<16)throw new IllegalArgumentException("Bad capture dimensions");

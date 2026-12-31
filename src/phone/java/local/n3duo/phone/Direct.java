@@ -82,7 +82,7 @@ final class Direct {
     private void begin(){
         if(closed)return;
         try{
-            Mirror.prepare(owner);
+            // The direct encoder uses Android MediaCodec and EGL only.
             CastService.testable=audio;CastService.canMeter=canMeter;
             owner.update("低延迟直连","正在启动画面"+(audio?"和内部声音":""));
             capture=new FastCapture(owner,projection,quality,this,negotiated,tagged);
@@ -182,15 +182,28 @@ final class Direct {
             s.optDouble("inputFps",0),s.optDouble("decodedFps",0),fps);
         else detail+=String.format(Locale.CHINA,"\n投影输出 %.1f 帧/秒",fps);
         int state=s.optInt("motionState",0);
-        if(wantMotion && !useMotion)detail+="\n更新投影端至 1.6.1 可用运动补帧";
+        if(wantMotion && !useMotion)detail+="\n更新投影端至 1.6.2 可用运动补帧";
         else if(useMotion){
             if(state==1)detail+=String.format(Locale.CHINA,"\n补帧 +%.1f  ·  合计输出 %.1f  ·  上限 %d 帧/秒",
                 s.optDouble("extraFps",0),s.optDouble("outputFps",0),s.optInt("motionGoal",0));
             else if(state==2)detail+="\n补帧负载过高或不兼容，已切回原生直连";
-            else detail+="\n正在启动投影端补帧";
+            else if(s.optBoolean("motionReady"))detail+="\n补帧已就绪，等待连续画面";
+            else detail+="\n原图先行，正在准备补帧";
+            if(state==1 && s.has("originalFps")){
+                detail+=String.format(Locale.CHINA,"\n原图输出 %.1f 帧/秒",s.optDouble("originalFps",0));
+                if(s.optBoolean("motionLight"))detail+="  ·  轻量补帧";
+            }
+            if(s.has("firstFrameMs")){
+                detail+="\n接收端首帧 "+s.optLong("firstFrameMs")+" ms";
+                if(s.has("renderMs"))detail+=String.format(Locale.CHINA,
+                    "  ·  原图处理 %.1f ms",s.optDouble("renderMs",0));
+            }
         }
         detail+=Mirror.refreshRate(s);
         int hz=(int)Math.round(s.optDouble("hz",0)),mode=(int)Math.round(s.optDouble("modeHz",0));
+        CastService.liveSample=new SmoothRun.Sample(now,s.optInt("width",0),s.optInt("height",0),hz,read,
+            useMotion?s.optDouble("outputFps",fps):fps,useMotion?s.optDouble("extraFps",0):0,
+            useMotion?state:-1,s.optInt("motionGoal",0),latency);
         if(hz>0 && mode>=24 && mode<=1000 && Math.abs(mode-hz)>1)detail+="  ·  系统模式 "+mode+" Hz";
         if(c.virtualHz>0)detail+="  ·  录屏 "+c.virtualHz+" Hz";
         detail+="\n"+(latency>=0?"回执 "+latency+" ms":"等待新画面回执")+"  ·  合并 "+bypassed+" 帧";

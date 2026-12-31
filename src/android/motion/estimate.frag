@@ -12,23 +12,13 @@ uniform float stridePx;
 float cost(vec2 v){
     vec2 shift=v*pixel*0.5;
     vec2 a=uv-shift,b=uv+shift;
-    vec2 x=vec2(pixel.x*9.0,0.0),y=vec2(0.0,pixel.y*9.0);
+    vec2 x=vec2(pixel.x*8.0,0.0);
     vec4 middle=abs(texture2D(older,a)-texture2D(newer,b));
-    float sum=2.0*middle.a+dot(middle.rgb,vec3(0.3333333));
-    sum+=abs(texture2D(older,a+x).a-texture2D(newer,b+x).a);
-    sum+=abs(texture2D(older,a-x).a-texture2D(newer,b-x).a);
-    sum+=abs(texture2D(older,a+y).a-texture2D(newer,b+y).a);
-    sum+=abs(texture2D(older,a-y).a-texture2D(newer,b-y).a);
-    sum+=abs(texture2D(older,a+x+y).a-texture2D(newer,b+x+y).a);
-    sum+=abs(texture2D(older,a-x-y).a-texture2D(newer,b-x-y).a);
-    sum+=abs(texture2D(older,a+x-y).a-texture2D(newer,b+x-y).a);
-    sum+=abs(texture2D(older,a-x+y).a-texture2D(newer,b-x+y).a);
+    vec3 left=abs(texture2D(older,a-x)-texture2D(newer,b-x)).rgb;
+    vec3 right=abs(texture2D(older,a+x)-texture2D(newer,b+x)).rgb;
+    float sum=dot(middle.rgb+left+right,vec3(1.0))+middle.g+middle.a;
     // Bias ambiguous or flat regions toward a short, stable displacement.
     return sum/11.0+dot(abs(v),vec2(0.00010));
-}
-void consider(inout vec3 best,vec2 v){
-    float error=cost(v);
-    if(error<best.z)best=vec3(v,error);
 }
 void main(){
     if(stridePx<12.0){
@@ -49,25 +39,14 @@ void main(){
         }
     }
     vec3 best=vec3(0.0,0.0,still);
-    if(stridePx>12.0){
-        // Long axial searches handle scrolling, shorter diagonals handle pans.
-        for(int i=1;i<=8;i++){
-            float d=i<5?float(i)*4.0:float(i-3)*16.0;
-            consider(best,vec2(0.0, d));consider(best,vec2(0.0,-d));
-            consider(best,vec2( d,0.0));consider(best,vec2(-d,0.0));
-        }
-        for(int i=0;i<4;i++){
-            vec2 v=vec2(i<2?-16.0:16.0,(i==0 || i==2)?-16.0:16.0);
-            consider(best,v);
-        }
-    }else{
-        vec2 center=floor(texture2D(prior,uv).rg*255.0+0.5)-128.0;
-        consider(best,center);
-        for(int i=-1;i<=1;i++){
-            for(int j=-1;j<=1;j++){
-                if(i!=0 || j!=0)consider(best,center+stridePx*vec2(float(i),float(j)));
-            }
-        }
+    // Refine a 3 x 3 local neighbourhood. Long page scrolls are
+    // resolved once per pair by the axial search above.
+    vec2 center=stridePx>12.0?vec2(0.0):floor(texture2D(prior,uv).rg*255.0+0.5)-128.0;
+    for(int i=0;i<9;i++){
+        int index=i==0?4:(i<5?i-1:i);
+        vec2 v=center+stridePx*(vec2(floor(float(index)/3.0),mod(float(index),3.0))-1.0);
+        float error=cost(v);
+        if(error<best.z)best=vec3(v,error);
     }
     float gain=clamp((still-best.z)/max(still,0.01),0.0,1.0);
     float confidence=smoothstep(0.1,0.55,gain)*(1.0-smoothstep(0.05,0.17,best.z));

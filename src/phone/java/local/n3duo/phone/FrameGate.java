@@ -157,10 +157,22 @@ final class FrameGate {
     // Some encoder/decoder pairs withhold one or two frames until their
     // next input. Only drain an idle original, and never a congested wire.
     boolean hasOriginal(){return latest>shown;}
+    private long drainAt(){
+        if(tails>0)return extra+90000L;
+        // Some encoders do not emit the very first isolated screen until
+        // another input arrives. Never accelerate copies during motion.
+        boolean first=shown==0 && count==1;
+        return latest+Math.max(first?24000L:42000L,step*2);
+    }
+    long pollMs(long now){
+        if(count!=1 || tails>=2 || !hasOriginal() || transportAge(now)>0)return 35;
+        long us=drainAt()-now;
+        return us>0?Math.min(35,(us+999)/1000):35;
+    }
     boolean drain(long now){
         if(!hasOriginal() || tails>=2 || sending()>=limit || count>depth)return false;
         if((received<latest && encoderAge(now)==0) || transportAge(now)>0)return false;
-        return tails==0? now-latest>=Math.max(42000L,step*2) : now-extra>=90000L;
+        return now>=drainAt();
     }
     // If the decoder has accepted everything but has not shown any
     // progress, one fresh key frame is cheaper than replacing the encoder.

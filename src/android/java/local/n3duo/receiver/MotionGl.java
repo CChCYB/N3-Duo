@@ -9,141 +9,147 @@ import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import org.webrtc.EglBase;
 import org.webrtc.GlShader;
-import org.webrtc.GlTextureFrameBuffer;
 import org.webrtc.GlUtil;
 import static android.opengl.GLES20.*;
 
-/** Owned by one display-priority thread. Two decoded frames and a small
- * motion field remain GPU-resident. No per-frame CPU pixel readback. */
+/** The display thread initially needs only an external texture. Full-size
+ * buffers and the optional interpolation pipeline are attached only after
+ * the first successful original swap and a nonblocking warm-up handoff. */
 final class MotionGl {
     private static final int EXTERNAL=GLES11Ext.GL_TEXTURE_EXTERNAL_OES;
-    private static final int[] STEPS={16,8,4,2,1};
-    private static final int COLOR=0,SMALL=2,FIELD=4,SCORES=6,PAN=7;
     private final int width,height;
     private final float[] transform=new float[16];
-    private final FloatBuffer quad=GlUtil.createFloatBuffer(new float[]{-1,-1,1,-1,-1,1,1,1});
-    private final GlTextureFrameBuffer[] targets=new GlTextureFrameBuffer[8];
-    private final GlShader[] programs=new GlShader[7];
+    private final FloatBuffer quad=quad();
+    private final MotionWarmup warmup;
+    private MotionWarmup.Ready lease;
+    private MotionFilter filter;
+    private GlShader external;
     private EglBase egl;
     private EGLDisplay connection;
     private EGLSurface window;
-    private int outWidth,outHeight,oes,current,field;
-    private int transformId,reduceSize,strideId,phaseId;
-    private boolean smallReady;
+    private int outWidth,outHeight,oes,transformId;
+    private boolean visible,timed=true;
+    boolean timed(){return timed;}
     private SurfaceTexture texture;
     Surface input;
-    MotionGl(int w,int h){width=w;height=h;}
-    private static String read(AssetManager assets,String name)throws IOException{
+    MotionGl(int w,int h,MotionWarmup bank){width=w;height=h;warmup=bank;bank.opening();}
+    static FloatBuffer quad(){return GlUtil.createFloatBuffer(new float[]{-1,-1,1,-1,-1,1,1,1});}
+    static String read(AssetManager assets,String name)throws IOException{
         try(InputStream in=assets.open("motion/"+name); ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[4096];
             for(int n;(n=in.read(buf))>=0;)out.write(buf,0,n);
             return new String(out.toByteArray(),StandardCharsets.UTF_8);
         }
     }
-    private GlShader program(int i,String vertex,String frag,String... samplers){
-        GlShader p=programs[i]=new GlShader(vertex,frag);
-        p.useProgram();
-        p.setVertexAttribArray("position",2,quad);
-        for(int j=0;j<samplers.length;j++)glUniform1i(p.getUniformLocation(samplers[j]),j);
-        return p;
+    static void configure(){
+        glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glDisable(GL_DITHER);
     }
     SurfaceTexture init(AssetManager assets,Surface output)throws IOException{
-        egl=EglBase.createEgl14(EglBase.CONFIG_PLAIN);
+        lease=warmup.take();
+        egl=lease==null?EglBase.create(warmup.root,EglBase.CONFIG_PIXEL_BUFFER):lease.egl;
         egl.createSurface(output);egl.makeCurrent();
         connection=EGL14.eglGetCurrentDisplay();
         window=EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW);
-        String vert=read(assets,"plane.vert"),sample=read(assets,"sample.frag");
-        transformId=program(0,vert,read(assets,"external.frag"),"decoderImage").getUniformLocation("transform");
-        program(1,vert,sample,"source");
-        reduceSize=program(2,vert,read(assets,"reduce.frag"),"source").getUniformLocation("pixel");
-        GlShader estimate=program(3,vert,read(assets,"estimate.frag"),"older","newer","prior","pan");
-        strideId=estimate.getUniformLocation("stridePx");
-        glUniform2f(estimate.getUniformLocation("pixel"),1f/width,1f/height);
-        GlShader mix=program(4,vert,read(assets,"between.frag"),"older","newer","flow");
-        phaseId=mix.getUniformLocation("phase");
-        glUniform2f(mix.getUniformLocation("pixel"),1f/width,1f/height);
-        GlShader axis=program(5,vert,read(assets,"axis.frag"),"older","newer");
-        glUniform2f(axis.getUniformLocation("pixel"),1f/width,1f/height);
-        program(6,vert,read(assets,"winner.frag"),"scores");
-        for(int i=0;i<targets.length;i++){
-            int d=i<2?1:i<4?4:24;
-            GlTextureFrameBuffer f=targets[i]=new GlTextureFrameBuffer(GL_RGBA);
-            if(i==SCORES)f.setSize(193,1);
-            else if(i==PAN)f.setSize(1,1);
-            else f.setSize(Math.max(1,(width+d-1)/d),Math.max(1,(height+d-1)/d));
-        }
-        glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glDisable(GL_DITHER);
+        configure();
+        external=new GlShader(read(assets,"plane.vert"),read(assets,"external.frag"));
+        external.useProgram();external.setVertexAttribArray("position",2,quad);
+        glUniform1i(external.getUniformLocation("decoderImage"),0);
+        transformId=external.getUniformLocation("transform");
         oes=GlUtil.generateTexture(EXTERNAL);
         texture=new SurfaceTexture(oes);texture.setDefaultBufferSize(width,height);
         input=new Surface(texture);
-        GlUtil.checkNoGLES2Error("Motion setup");
+        GlUtil.checkNoGLES2Error("Motion input");
         return texture;
     }
-    private void dest(int index){
-        if(index<0){
-            glBindFramebuffer(GL_FRAMEBUFFER,0);
-            glViewport(0,0,outWidth,outHeight);
-        }else{
-            GlTextureFrameBuffer f=targets[index];
-            glBindFramebuffer(GL_FRAMEBUFFER,f.getFrameBufferId());
-            glViewport(0,0,f.getWidth(),f.getHeight());
+    private void migrate(){
+        // A connection may have arrived before preheating finished. Keep
+        // the window, decoder Surface, current image and timestamps intact.
+        // Change contexts once, while holding no display or decoder lock.
+        texture.detachFromGLContext();oes=0;
+        synchronized(EglBase.lock){
+            if(!EGL14.eglMakeCurrent(connection,window,window,lease.context))
+                throw new IllegalStateException("Cannot activate motion context");
         }
+        configure();
+        external.useProgram();external.setVertexAttribArray("position",2,quad);
+        glActiveTexture(GL_TEXTURE0);
+        int[] name=new int[1];
+        glGenTextures(1,name,0);oes=name[0];
+        texture.attachToGLContext(oes);
+        glTexParameteri(EXTERNAL,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(EXTERNAL,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(EXTERNAL,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(EXTERNAL,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glBindTexture(EXTERNAL,0);
+        GlUtil.checkNoGLES2Error("Motion context handoff");
     }
-    private void bind(int unit,int index){
-        glActiveTexture(GL_TEXTURE0+unit);glBindTexture(GL_TEXTURE_2D,targets[index].getTextureId());
+    boolean activate(){
+        if(filter!=null)return true;
+        if(lease==null){
+            lease=warmup.take();
+            if(lease==null)return false;
+            migrate();
+        }
+        filter=lease.filter;
+        filter.attach(width,height);
+        return true;
     }
-    private void draw(){glDrawArrays(GL_TRIANGLE_STRIP,0,4);}
     long acquire(){
         glActiveTexture(GL_TEXTURE0);texture.updateTexImage();
         return texture.getTimestamp()/1000L;
     }
-    void capture(boolean interpolate){
-        current=1-current;
+    private void screen(){
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        glViewport(0,0,outWidth,outHeight);
+    }
+    private void original(){
+        external.useProgram();glActiveTexture(GL_TEXTURE0);glBindTexture(EXTERNAL,oes);
+        glUniformMatrix4fv(transformId,1,false,transform,0);
+        glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+        glBindTexture(EXTERNAL,0);
+    }
+    void capture(boolean interpolate,boolean light){
         outWidth=egl.surfaceWidth();outHeight=egl.surfaceHeight();
         if(outWidth<1 || outHeight<1)throw new IllegalStateException("No output surface");
         texture.getTransformMatrix(transform);
-        dest(COLOR+current);
-        programs[0].useProgram();glActiveTexture(GL_TEXTURE0);glBindTexture(EXTERNAL,oes);
-        glUniformMatrix4fv(transformId,1,false,transform,0);draw();
-        glBindTexture(EXTERNAL,0);
-        if(!interpolate){smallReady=false;return;}
-        programs[2].useProgram();glUniform2f(reduceSize,1f/width,1f/height);
-        if(!smallReady)reduce(1-current);
-        reduce(current);smallReady=true;
-        // An axial page scroll is cheap to verify once per pair. Share it
-        // across the image, but let independent regions choose local vectors.
-        programs[5].useProgram();dest(SCORES);bind(0,COLOR+1-current);bind(1,COLOR+current);draw();
-        programs[6].useProgram();dest(PAN);bind(0,SCORES);draw();
-        programs[3].useProgram();bind(3,PAN);
-        bind(0,SMALL+1-current);bind(1,SMALL+current);
-        for(int step:STEPS){
-            int other=1-field;
-            dest(FIELD+other);bind(2,FIELD+field);
-            glUniform1f(strideId,step);draw();field=other;
+        if(filter!=null){
+            filter.next();original();filter.match(interpolate,light);
         }
     }
-    private void reduce(int i){dest(SMALL+i);bind(0,COLOR+i);draw();}
     void present(float phase,long when){
-        dest(-1);
-        if(phase>=1){
-            programs[1].useProgram();bind(0,COLOR+current);
-        }else{
-            programs[4].useProgram();bind(0,COLOR+1-current);bind(1,COLOR+current);bind(2,FIELD+field);
-            glUniform1f(phaseId,phase);
-        }
-        draw();
+        screen();
+        if(filter==null)original();
+        else filter.paint(phase);
         GlUtil.checkNoGLES2Error("Motion draw");
-        if(when>0)EGLExt.eglPresentationTimeANDROID(connection,window,when);
+        if(timed && when>0)timed=EGLExt.eglPresentationTimeANDROID(connection,window,when);
         if(!EGL14.eglSwapBuffers(connection,window))throw new IllegalStateException("Swap failed");
+        if(!visible){visible=true;warmup.displayed();}
     }
     void release(){
+        if(!visible)warmup.displayed();
         if(input!=null)input.release();
         if(texture!=null)texture.release();
         if(egl==null)return;
+        boolean cleared=false;
         try{
             if(oes!=0)glDeleteTextures(1,new int[]{oes},0);
-            for(GlTextureFrameBuffer f:targets)if(f!=null)f.release();
-            for(GlShader p:programs)if(p!=null)p.release();
-        }finally{egl.release();egl=null;}
+            if(external!=null)external.release();
+            if(filter!=null)filter.detach();
+            cleared=true;
+        }finally{
+            boolean returned=false;
+            try{
+                if(lease!=null)lease.egl.detachCurrent();
+                if(lease!=null && lease.egl==egl)egl.releaseSurface();
+                else egl.release();
+                returned=cleared;
+            }finally{
+                if(lease!=null){
+                    if(!returned)warmup.failed=true;
+                    warmup.giveBack(lease);
+                }
+                filter=null;lease=null;egl=null;
+            }
+        }
     }
 }

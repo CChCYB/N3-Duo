@@ -14,8 +14,8 @@ h1,h2,h3,p{margin:0}h1{font-size:26px;letter-spacing:-.04em}h2{font-size:19px}h3
 .brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;color:var(--teal);flex-shrink:0}
 .step{display:block;font-size:13px;color:var(--dim);margin:5px 0 0}.panel{margin:20px 0;padding:23px;background:var(--paper);border:1px solid var(--border);border-radius:19px}
 .layout{display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);gap:28px;margin-top:22px}
-input,button,select{color:inherit;border:1px solid var(--border);background:var(--paper);border-radius:9px;font:inherit;min-width:0;min-height:41px;padding:7px 10px;max-width:100%}
-input{font-size:16px;width:100%}input[type=number]{text-align:right;font-weight:600}input::placeholder{color:var(--dim);font-weight:400}
+input,textarea,button,select{color:inherit;border:1px solid var(--border);background:var(--paper);border-radius:9px;font:inherit;min-width:0;min-height:41px;padding:7px 10px;max-width:100%}
+input,textarea{font-size:16px;width:100%}textarea{resize:vertical;display:block}input[type=number]{text-align:right;font-weight:600}input::placeholder,textarea::placeholder{color:var(--dim);font-weight:400}
 button,select{cursor:pointer}button:hover{border-color:var(--teal);background:var(--soft)}button.active{background:var(--soft);color:var(--teal);border-color:var(--teal);font-weight:600}
 .controls{display:flex;gap:7px;align-items:center;flex-wrap:wrap}select{font-size:14px}
 .field{display:grid;grid-template-columns:5.1em minmax(28px,1fr) 97px;gap:12px;align-items:center;margin-top:10px}
@@ -36,7 +36,7 @@ details{padding:12px 0 3px;border-top:1px solid var(--border);font-size:14px}sum
 .legend .band{height:10px;background:var(--warning);border:0}
 #plot{width:100%;display:block;margin:4px 0 0;height:202px}#scrub{width:100%;margin:0;min-height:27px;padding:0;accent-color:var(--teal)}#when{font-weight:600;color:var(--teal)}
 .note{font-size:14px;color:var(--dim);margin-top:9px}footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
-@media(max-width:755px){main{padding:16px}.layout{grid-template-columns:minmax(0,1fr);gap:20px}.panel{padding:18px;margin:15px 0}h1{font-size:23px}.legend{gap:11px}input,button,select{min-height:44px}summary{min-height:36px}}
+@media(max-width:755px){main{padding:16px}.layout{grid-template-columns:minmax(0,1fr);gap:20px}.panel{padding:18px;margin:15px 0}h1{font-size:23px}.legend{gap:11px}input,textarea,button,select{min-height:44px}summary{min-height:36px}}
 @media(max-width:430px){main{padding:12px}.panel{padding:14px}.field{grid-template-columns:4em minmax(0,1fr) 79px;gap:8px}.meta input{width:84px}.controls{gap:6px}.controls button{font-size:14px}.logo{width:34px;height:34px}.legend{gap:8px}.between{gap:9px}.brand{gap:8px}.summary{padding:14px}h1{font-size:21px}}
 </style>
 </head>
@@ -47,7 +47,7 @@ details{padding:12px 0 3px;border-top:1px solid var(--border);font-size:14px}sum
 <svg class="logo" viewBox="0 0 44 44" aria-hidden="true"><rect x="3" y="6" width="38" height="27" rx="7" fill="none" stroke="currentColor" stroke-width="3"/><path d="M10 20h5l4-8 5 15 4-7h6M15 39h14" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
 <h1>映页 · N3 帧率诊断</h1>
 </div>
-<small>1.6.1　离线使用 · 不连接设备</small>
+<small>1.6.2　离线使用 · 不连接设备</small>
 </header>
 <section class="panel">
 <div class="between"><h2>从哪一步开始掉帧？</h2>
@@ -60,15 +60,15 @@ details{padding:12px 0 3px;border-top:1px solid var(--border);font-size:14px}sum
 </div>
 <div>
 <div class="meta"><label for="hz">投影显示刷新率</label><div><input type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="未知" id="hz"> Hz</div></div>
-<div id="result" role="status" aria-live="polite" class="summary"><h3 id="headline"></h3><p id="advice"></p><p id="motionStats" hidden></p></div>
+<div id="result" role="status" aria-live="polite" class="summary"><h3 id="headline"></h3><p id="advice"></p><p id="motionStats" hidden></p><p id="smoothStats" hidden></p></div>
 <details id="copy"><summary>粘贴电脑或手机直连读数</summary>
 <label for="paste" class="small">电脑点「复制诊断数据」，手机直连点「复制诊断」。同时有两组手机读数时优先分析切回前的状态。</label>
-<input type="text" id="paste" maxlength="5000" autocomplete="off" placeholder="粘贴后自动识别读数" class="full">
+<textarea rows="2" id="paste" maxlength="5000" spellcheck="false" autocomplete="off" placeholder="粘贴后自动识别读数" class="full"></textarea>
 <div id="bad" role="alert"></div></details>
 <details id="mobileHelp" hidden><summary>只有手机出声时怎么判断？</summary>
 <p class="small">在「声音诊断」中先点「投影试音」。听不到两声时，检查投影音量和音响输出。然后暂停其他媒体，点「内录自检」。自检不通过时可点「重连内录」。</p>
 <p class="small">如果相册有声，但某个应用提示内录静音，可能是播放应用或系统限制。可试用手机系统投屏。安卓允许手机继续外放，建议先保留两端音量。</p></details>
-<p class="small">显示刷新率与内容帧率分开统计。手机开启运动补帧时，上表的「提交」只计原始画面。补帧与合计输出来自投影应用的渲染统计，之后还要经过系统合成与投影处理。</p>
+<p class="small">显示刷新率与内容帧率分开统计。手机开启运动补帧时，「提交」计入解码器送往渲染器的原始画面。「原图输出」和「补帧」分别计入投影应用成功提交的原图和中间帧，之后还要经过系统合成与投影处理。</p>
 </div></div>
 </section>
 <section class="panel">
@@ -167,19 +167,49 @@ function showMotion(part,values){
  if(m){
    const [extra,total,limit]=m.slice(1).map(Number);
    if(![extra,total,limit].every(x=>known(x)&&x>=0&&x<=1000)||extra>total||limit>240)return;
-   let note='投影应用共输出 '+total+' 帧/秒，其中补帧 '+extra+' 帧/秒。';
+   const raw=part.match(/原图输出\s*(\d+(?:\.\d+)?)\s*帧/);
+   const measured=raw?Number(raw[1]):-1;
+   const original=measured>=0 && Math.abs(measured+extra-total)<.21?measured:Math.round((total-extra)*10)/10;
+   let note='投影应用共输出 '+total+' 帧/秒，其中补帧 '+extra+' 帧/秒，原图 '+original+' 帧/秒。';
+   if(known(values[6]) && values[6]>=20 && original<values[6]*.76)
+     note+='渲染时跳过了部分原图，请检查投影负载或关闭补帧对照。';
+   if(part.includes('轻量补帧'))note+='已启用轻量补帧，画面分辨率保持不变。';
+   if($('headline').textContent==='手机目标为 120 帧')
+      $('advice').textContent='投影端正在生成中间帧。对照下方原图与补帧读数，查看两者各占多少。';
    if(limit>0 && known(values[0]) && limit+1<Math.min(values[0],240))note+='为保持响应，补帧上限已调至 '+limit+' 帧/秒。';
    else if(limit>0 && limit<240)note+='补帧上限跟随当前显示模式。';
    else if(total<values[6]*.8)note+='投影渲染偏慢，可关闭补帧对比。';
    else if(extra===0)note+='当前未生成中间帧，请在连续运动时复测。';
    else note+='输出数含中间帧，不代表手机采集速度或实际亮屏次数。';
    node.textContent=note;
+ }else if(part.includes('正在准备补帧') || part.includes('正在启动投影端补帧')){
+   node.textContent='投影端正在准备补帧，此时可先显示收到的原图。';
+   if($('headline').textContent==='手机目标为 120 帧')$('advice').textContent='等预热完成后持续滑动，再观察合计输出。';
  }else if(part.includes('已切回原生直连')){
    node.textContent='投影端未能稳定补帧，已回退原生低延迟。';
+   if($('headline').textContent==='手机目标为 120 帧')$('advice').textContent='当前为原生直连。检查投影温度与负载后再试。';
  }else return;
+ const first=part.match(/接收端首帧\s*(\d+)\s*ms/),render=part.match(/原图处理\s*(\d+(?:\.\d+)?)\s*ms/);
+ if(first && Number(first[1])<=60000)node.textContent+='接收端从收到视频配置到首次提交用了 '+Number(first[1])+' ms。';
+ if(render && Number(render[1])<=10000)node.textContent+='原图从进入渲染到提交平均用时 '+Number(render[1])+' ms，不含网络和投影显示耗时。';
+ node.hidden=false;
+}
+function showTrial(text){
+ const block=text.split('15 秒流畅度自检')[1];
+ if(!block)return;
+ const sample=block.match(/(\d+) 次读数\s*投影应用输出中位数 (\d+(?:\.\d+)?) 帧\/秒\s*最低一轮 (\d+(?:\.\d+)?) 帧\/秒/);
+ if(!sample)return;
+ const [n,median,low]=sample.slice(1).map(Number);
+ if(n<8 || n>30 || !(0<=low && low<=median && median<=1000))return;
+ const node=$('smoothStats');
+ node.textContent='15 秒流畅度自检共 '+n+' 次有效读数，应用输出中位数 '+median+' 帧/秒，最低一轮 '+low+' 帧/秒。';
+ const timing=block.match(/回执中位数 (\d{1,5}) ms\s*·\s*最高一轮 (\d{1,5}) ms/);
+ if(timing && +timing[1]<=+timing[2] && +timing[2]<30000)
+  node.textContent+='回执中位数 '+timing[1]+' ms，最高一轮 '+timing[2]+' ms。回执未计入补帧和投影显示时间。';
  node.hidden=false;
 }
 function refresh(){
+ $('smoothStats').hidden=true;$('smoothStats').textContent='';
  $('motionStats').hidden=true;$('motionStats').textContent='';
  const values=fields.map(e=>e.value===''||!e.validity.valid?null:e.valueAsNumber);
  const scale=Math.max(60,...values.filter(known));
@@ -206,7 +236,8 @@ $('paste').addEventListener('input',()=>{
    $('bad').textContent='兼容模式没有完整的五项读数。可手动填写已知项目，或改用低延迟直连。';return;
  }
  if(text.includes('手机直连') || text.includes('待回执')){
-   const part=text.includes('切回前')?text.split('当前')[0]:text;
+   const readings=text.split('15 秒流畅度自检')[0];
+   const part=readings.includes('切回前')?readings.split(/\s当前\s/)[0]:readings;
    const get=key=>{
      const m=part.match(new RegExp(key+'\\s*(\\d+(?:\\.\\d+)?)(?![.\\d])'));
      return m?Number(m[1]):null;
@@ -215,7 +246,7 @@ $('paste').addEventListener('input',()=>{
    if(values.some(n=>n>1000)||values.slice(2).some(n=>n==null)){
      $('bad').textContent='未识别到完整的手机直连数据。请检查接收端版本，或手动填写已知项目。';return;
    }
-   selectSource(true);$('preset').value='edit';$('bad').textContent='';update(values);showMotion(part,values);
+   selectSource(true);$('preset').value='edit';$('bad').textContent='';update(values);showMotion(part,values);showTrial(text);
    $('paste').value='';$('copy').open=false;return;
  }
  const line=text.split(/\r?\n/).find(a=>names.slice(1).every(n=>a.includes(n)))||text;

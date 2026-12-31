@@ -51,6 +51,8 @@ final class FastCapture implements DisplayManager.DisplayListener {
     volatile long codecDrops,extras;
     volatile boolean presented;
     private boolean waiting,scheduled,configured,registered;
+    private Quality activeQuality;
+    private MediaCodecInfo[] encoders;
     private volatile boolean closed;
     volatile long frames,encoded,replaced;
     volatile int width,height,fps,virtualHz;
@@ -97,6 +99,13 @@ final class FastCapture implements DisplayManager.DisplayListener {
     private void configure(int w,int h){configure(w,h,false);}
     private void configure(int w,int h,boolean restart){
         if(closed || w<16 || h<16 || (!restart && rawW==w && rawH==h))return;
+        // Android may report a second, slightly different content size
+        // immediately after capture starts. If it maps to identical video
+        // dimensions, keep the running codec and the very first key frame.
+        if(!restart && virtual!=null && encoder!=null && activeQuality!=null &&
+           activeQuality.sameSize(rawW,rawH,w,h)){
+            rawW=w;rawH=h;return;
+        }
         int oldW=width,oldH=height;
         rawW=w;rawH=h;
         try{
@@ -104,6 +113,7 @@ final class FastCapture implements DisplayManager.DisplayListener {
             releaseEncoder();
             waiting=false;scheduled=false;configured=false;pendingConfig=null;
             handler.removeCallbacks(draw);
+            handler.removeCallbacks(watch);monitoring=false;
             if(!openEncoder(w,h))throw new IOException("AVC surface unavailable");
             gate.reset(fps);inFlight=0;targetFps=fps;
             pace.reset(fps,bits);openedAt=SystemClock.elapsedRealtime();presented=false;triedSync=false;
@@ -135,19 +145,27 @@ final class FastCapture implements DisplayManager.DisplayListener {
             }else{
                 virtual.resize(width,height,dpi);virtual.setSurface(screen);
             }
-            virtualHz=Math.round(virtual.getDisplay().getRefreshRate());
+            refreshRate();
         }catch(IOException|RuntimeException|LinkageError e){problem(e);}
+    }
+    private void refreshRate(){
+        try{
+            Display d=virtual!=null?virtual.getDisplay():null;
+            virtualHz=d!=null?Math.round(d.getRefreshRate()):0;
+        }catch(RuntimeException ignored){virtualHz=0;}
     }
     private static int aligned(int v,int align){
         align=Math.max(2,align);
         return Math.max(align,v/align*align);
     }
     private boolean openEncoder(int sw,int sh){
-        MediaCodecInfo[] list=new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
-        if(Build.VERSION.SDK_INT>=29)Arrays.sort(list,(a,b)->Boolean.compare(b.isHardwareAccelerated(),a.isHardwareAccelerated()));
+        if(encoders==null){
+            encoders=new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+            if(Build.VERSION.SDK_INT>=29)Arrays.sort(encoders,(a,b)->Boolean.compare(b.isHardwareAccelerated(),a.isHardwareAccelerated()));
+        }
         for(Quality q:new Quality[]{quality,Quality.get(4)}){
             int[] size=q.size(sw,sh);
-            for(MediaCodecInfo info:list){
+            for(MediaCodecInfo info:encoders){
                 if(!info.isEncoder())continue;
                 MediaCodecInfo.CodecCapabilities caps;
                 try{caps=info.getCapabilitiesForType("video/avc");}
@@ -200,7 +218,7 @@ final class FastCapture implements DisplayManager.DisplayListener {
                         codec.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
                         producer=codec.createInputSurface();
                         codec.start();
-                        width=w;height=h;fps=target;
+                        width=w;height=h;fps=target;activeQuality=q;
                         trialLimit=target>reported?reported:0;
                         bits=ceiling;
                         encoder=codec;input=producer;
@@ -304,13 +322,14 @@ final class FastCapture implements DisplayManager.DisplayListener {
         if(closed || handler==null)return;
         handler.post(()->{
             if(closed || encoder==null)return;
+            refreshRate();
             pace.feedback(SystemClock.elapsedRealtime(),hz,input,sent,shown,decodeMs,latency,loss,gate.originals());
             applyPace();
         });
     }
     private void monitor(){
         if(monitoring || closed || gate.pending()==0 || (!waiting && !gate.hasOriginal()))return;
-        monitoring=true;handler.postDelayed(watch,35);
+        monitoring=true;handler.postDelayed(watch,tagged?gate.pollMs(System.nanoTime()/1000):35);
     }
     private final Runnable watch=new Runnable(){public void run(){
         monitoring=false;

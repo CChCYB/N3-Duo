@@ -4,6 +4,11 @@ package local.n3duo.receiver;
  * Mode negotiation compares long and short edges, never camera orientation. */
 public final class DisplayFit {
     private DisplayFit(){}
+    // Do not run every motion pass at the launcher's resolution if the
+    // compositor can upscale an already complete source-sized frame.
+    public static boolean limitSurface(int w,int h,int viewW,int viewH){
+        return w>0 && h>0 && viewW>=w && viewH>=h && (viewW>w || viewH>h);
+    }
     public static boolean changed(int oldW,int oldH,int w,int h){
         return Math.max(oldW,oldH)!=Math.max(w,h) || Math.min(oldW,oldH)!=Math.min(w,h);
     }

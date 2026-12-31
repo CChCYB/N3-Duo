@@ -28,11 +28,11 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
     private volatile float activeHz;
     boolean highSpeed(){return speed;}
     public float outputHz(){return speed?activeHz:0;}
+    private MotionWarmup warmup;
     private volatile MotionRenderer motion;
     private volatile boolean motionFailed;
     private volatile int motionGoal;
-    private final AtomicLong swaps=new AtomicLong(),generated=new AtomicLong(),missed=new AtomicLong();
-    private long priorSwaps,priorGenerated;
+    private final MotionStats submission=new MotionStats();
     private final AtomicBoolean playing=new AtomicBoolean();
     private void onPicture(){
         if(playing.compareAndSet(false,true))ui.post(()->{if(!closed)view.playing(this);});
@@ -41,11 +41,10 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
         MotionRenderer renderer=motion;
         if(renderer!=null)renderer.health.queued(SystemClock.elapsedRealtime());
     }
-    @Override public void swapped(boolean extra,int goal,int late){
+    @Override public void swapped(boolean extra,int goal,int late,long inputNs,long doneNs){
         if(closed)return;
-        if(extra)generated.incrementAndGet();
-        if(late>0)missed.addAndGet(late);
-        motionGoal=goal;swaps.incrementAndGet();onPicture();
+        submission.submit(extra,late,inputNs,doneNs);
+        motionGoal=goal;onPicture();
     }
     private volatile Wire.Format rejected;
     volatile boolean expired;
@@ -79,8 +78,8 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
         if(!supported || requested<1 || requested>240)
             throw new IOException("Unsupported direct geometry");
     }
-    void attach(DirectSurface target,ScreenMode mode){
-        screen=target;display=mode;
+    void attach(DirectSurface target,ScreenMode mode,MotionWarmup bank){
+        warmup=bank;screen=target;display=mode;
         display.request(w,h,requested);activeHz=display.currentHz();
         target.getHolder().addCallback(this);
         target.setVisibility(View.VISIBLE);
@@ -138,6 +137,7 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
                     continue;
                 }
                 if(packet.kind==Wire.CONFIG){
+                    if(wantMotion)submission.config(System.nanoTime());
                     Wire.Format f=new Wire.Format(packet.bytes);
                     if(!f.fits(w,h,requested,uhd))
                         throw new IOException("Out of range video format");
@@ -151,7 +151,7 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
                     width=f.width;height=f.height;format=f;retried=false;needKey=false;
                     ui.post(()->{if(!closed){
                         if(switchScreen)display.request(f.width,f.height,f.fps);
-                        screen.fit(f.width,f.height);view.buffering(this);
+                        screen.fit(f.width,f.height,wantMotion && !motionFailed);view.buffering(this);
                     }});
                     try{startOutput(f,null);}
                     catch(IOException|RuntimeException error){
@@ -189,9 +189,10 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
         if(renderer!=null)renderer.close();
     }
     private void startOutput(Wire.Format f,String skip)throws IOException{
+        if(wantMotion && (warmup==null || warmup.failed))motionFailed=true;
         if(wantMotion && !motionFailed && !closed){
             try{
-                MotionRenderer renderer=new MotionRenderer(this,f.width,f.height);
+                MotionRenderer renderer=new MotionRenderer(this,f.width,f.height,warmup);
                 motionGoal=0;motion=renderer;
                 Surface input=renderer.open(screen.getContext().getAssets(),surface);
                 if(closed)throw new EOFException();
@@ -306,17 +307,18 @@ final class DirectReceiver implements Feed,SurfaceHolder.Callback,MotionRenderer
             activeHz=(float)s.optDouble("hz",0);
             if(wantMotion){
                 MotionRenderer renderer=motion;
-                long output=swaps.get(),extras=generated.get();
-                double mixed=Math.round((output-priorSwaps)*10000.0/elapsed)/10.0;
-                double added=Math.round((extras-priorGenerated)*10000.0/elapsed)/10.0;
-                priorSwaps=output;priorGenerated=extras;
+                MotionStats.Sample frames=submission.sample(elapsed);
                 boolean live=renderer!=null && !renderer.failed && !motionFailed && motionGoal>0;
-                s.put("motionState",motionFailed?2:live?1:0).put("motionGoal",live?motionGoal:0)
-                    .put("outputFps",live?mixed:speed).put("extraFps",live?Math.min(mixed,added):0)
-                    .put("motionSkipped",missed.get());
+                boolean bypass=motionFailed || warmup==null || warmup.failed;
+                s.put("motionLight",live && renderer.light).put("motionReady",!bypass && warmup.elapsed>0);
+                s.put("motionState",bypass?2:live?1:0).put("motionGoal",live?motionGoal:0)
+                    .put("outputFps",bypass?speed:frames.total).put("extraFps",live?frames.extras:0)
+                    .put("originalFps",bypass?speed:frames.endpoints).put("motionSkipped",frames.missed);
+                if(frames.firstMs>=0)s.put("firstFrameMs",frames.firstMs);
+                if(frames.renderMs>=0)s.put("renderMs",frames.renderMs);
                 // A device can accept the shaders but still be unable to
                 // keep up. Resume direct decode if even originals are starved.
-                if(live && renderer.health.starved(speed,mixed,added,activeHz))renderer.failed=true;
+                if(live && renderer.health.starved(speed,frames.total,frames.extras,activeHz))renderer.failed=true;
             }
             Wire.Format failed=rejected;
             if(failed!=null)s.put("rejectHeight",failed.height).put("rejectFps",failed.fps);
